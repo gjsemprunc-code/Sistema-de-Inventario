@@ -79,6 +79,7 @@ label.f+input,label.f+select{width:100%}
   <a data-v="licencias"><span class="t">Licencias</span></a>
   <a data-v="fea"><span class="t">Firma electrónica</span></a>
   <a data-v="contratos"><span class="t">Contratos de arriendo</span><span class="pill" id="pCt" style="display:none"></span></a>
+  <a data-v="auditoria"><span class="t">Auditoría física</span></a>
   <a data-v="bitacora"><span class="t">Bitácora</span></a>
   <a data-v="egresos"><span class="t">Egresos</span><span class="pill" id="pEg"></span></a>
   <a data-v="calidad"><span class="t">Calidad de datos</span></a>
@@ -97,8 +98,15 @@ function build(){
   A = Object.fromEntries(D.activos.map(a=>[a.id,a]));
   P = Object.fromEntries(D.productos.map(p=>[p.codigo,p]));
   D.licencias_asig = D.licencias_asig.filter(l=>l.vigente!==false);
-  D.contratos = D.contratos||[]; D.eventos = D.eventos||[]; D.bitacora = D.bitacora||[];
+  D.contratos = D.contratos||[]; D.eventos = D.eventos||[]; D.bitacora = D.bitacora||[]; D.auditorias = D.auditorias||[]; D.auditoria_items = D.auditoria_items||[];
   D.activos.forEach(a=>{ if(!a.propiedad) a.propiedad='Arrendado'; });
+  D.activos.forEach(a=>{ if(a.sede) return;   // respaldo si aún no se ejecuta 06_ubicacion_auditoria.sql
+    const x=D.asignaciones.find(z=>z.activo===a.id&&z.vigente), f=x&&F[x.funcionario];
+    if(f){ a.sede=sedeDe(f); a.piso=a.piso||pisoDe(f)||null; return; }
+    const u=String(a.ubicacion||'').trim();
+    if(!u||/morand|^santiago$|nivel central|^rack$|pr[eé]stamo|bodega/i.test(u)){ a.sede='Nivel Central'; if(/^rack$|bodega/i.test(u)) a.oficina=a.oficina||'Bodega TI'; if(/pr[eé]stamo/i.test(u)) a.oficina=a.oficina||'Préstamo'; return; }
+    const g=D.funcionarios.find(z=>z.direccion===u&&z.piso&&!/^\s*\d*\s*$/.test(z.piso));
+    a.sede=canonSede(g?titulo(g.piso):titulo(u)); if(/^(miraflores|regiones|backup|externo|no esta|sin chip|garant)/i.test(a.sede)) a.sede='Nivel Central'; });
 }
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nom = f => f ? `${f.nombres} ${f.paterno} ${f.materno}`.trim() : '';
@@ -161,6 +169,7 @@ V.panel=()=>{
     ${extr.length?`<div class="alert bad"><b>${extr.length} equipo(s) extraviado(s)</b>: recuerda informar al proveedor. <a href="javascript:verEstado('Extraviado')">Ver</a></div>`:''}
     ${sinCt.length&&D.contratos.length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">${sinCt.length} equipos arrendados sin contrato vinculado. <a href="#contratos">Vincular</a></div>`:''}
     ${!D.contratos.length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">Aún no hay contratos de arriendo registrados. <a href="#contratos">Registrar contrato</a></div>`:''}
+    ${D.auditorias.length&&sinAud12().length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">${sinAud12().length} equipos no se han visto en una auditoría física en los últimos 12 meses. <a href="#auditoria">Ver por sede</a></div>`:''}
     ${eg.length?`<div class="alert bad"><b>${eg.length} funcionarios inactivos</b> todavía tienen activos, licencias o FEA vigentes. <a href="#egresos">Revisar egresos</a></div>`:''}
     ${fv.length?`<div class="alert"><b>${fv.length} firmas electrónicas</b> activas vencen en los próximos 60 días. <a href="#fea">Ver</a></div>`:''}
     ${bajos.map(p=>`<div class="alert">Stock bajo: ${esc(p.descripcion)} (${stock(p.codigo).stock})</div>`).join('')}
@@ -258,16 +267,16 @@ function asignarForm(id){
   <div class="bar" style="margin-top:14px"><button class="p" onclick="doAsig('${id}')">Asignar</button></div>`;
 }
 async function doAsig(id){ const aid=document.getElementById('selA').value; if(!aid)return; try{ await S.asignar(aid,id); toast('Activo asignado'); go._keep=true; go(); acta(id,'entrega',{activos:[aid]});}catch(e){toast(e.message);} }
-let aq='',ac='',ae='';
+let aq='',ac='',ae='',asd='';
 V.activos=()=>`<h1>Activos</h1><div class="sub">Equipos con serie: cada pantalla, celular y teléfono IP es un activo propio</div>
   <div class="card"><div class="bar"><input type="search" id="aq" placeholder="Buscar serie, IMEI, modelo, titular, ubicación" value="${esc(aq)}">
   <select id="ac"><option value="">Todas las categorías</option>${[...new Set(D.activos.map(a=>a.categoria))].map(c=>`<option ${c===ac?'selected':''}>${c}</option>`).join('')}</select>
-  <select id="ae"><option value="">Todos los estados</option>${[...new Set(D.activos.map(a=>a.estado))].map(c=>`<option ${c===ae?'selected':''}>${c}</option>`).join('')}</select><span class="mut sm" id="acnt"></span><button style="margin-left:auto" onclick="exportarExcel()">Exportar a Excel</button><button class="p adm" onclick="activoForm()">+ Nuevo activo</button></div><div id="at"></div></div>`;
+  <select id="ae"><option value="">Todos los estados</option>${[...new Set(D.activos.map(a=>a.estado))].map(c=>`<option ${c===ae?'selected':''}>${c}</option>`).join('')}</select><select id="asd"><option value="">Todas las sedes</option>${sedes().filter(x=>D.activos.some(a=>a.sede===x)).map(c=>`<option ${c===asd?'selected':''}>${esc(c)}</option>`).join('')}</select><span class="mut sm" id="acnt"></span><button style="margin-left:auto" onclick="exportarExcel()">Exportar a Excel</button><button class="p adm" onclick="activoForm()">+ Nuevo activo</button></div><div id="at"></div></div>`;
 function renderA(){
   const q=aq.toLowerCase();
-  const L=D.activos.filter(a=>(!ac||a.categoria===ac)&&(!ae||a.estado===ae)).map(a=>({a,t:titular(a.id)})).filter(({a,t})=>!q||[a.serie,a.imei,a.modelo,a.marca,a.ubicacion,a.codigo,a.numero,a.titular_texto,t&&nom(t)].join(' ').toLowerCase().includes(q));
+  const L=D.activos.filter(a=>(!ac||a.categoria===ac)&&(!ae||a.estado===ae)&&(!asd||a.sede===asd)).map(a=>({a,t:titular(a.id)})).filter(({a,t})=>!q||[a.serie,a.imei,a.modelo,a.marca,a.ubicacion,a.sede,a.oficina,a.codigo,a.numero,a.titular_texto,t&&nom(t)].join(' ').toLowerCase().includes(q));
   document.getElementById('acnt').textContent=L.length+' activos';
-  document.getElementById('at').innerHTML=`<table><tr><th>Categoría</th><th>Equipo</th><th>Serie / IMEI</th><th>Detalle</th><th>Estado</th><th>Titular / Ubicación</th></tr>${L.slice(0,400).map(({a,t})=>`<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria==='Computador'?a.tipo:a.categoria)}</td><td>${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono">${esc(a.serie||'')}${a.imei?'<br>'+esc(a.imei):''}</td><td class="sm">${[a.codigo,a.numero,a.anexo?'Anexo '+a.anexo:'',a.ip,a.clave_protegida?'🔒 clave (solo admin)':''].filter(Boolean).map(esc).join(' · ')}</td><td>${tagEstado(a.estado)}</td><td>${t?'<b>'+esc(nomC(t))+'</b>':esc(a.titular_texto)}<div class="mut sm">${esc(a.ubicacion)}</div></td></tr>`).join('')}</table>${L.length>400?'<div class="mut sm" style="padding:8px">Mostrando 400; usa los filtros.</div>':''}`;
+  document.getElementById('at').innerHTML=`<table><tr><th>Categoría</th><th>Equipo</th><th>Serie / IMEI</th><th>Detalle</th><th>Estado</th><th>Titular / Ubicación</th></tr>${L.slice(0,400).map(({a,t})=>`<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria==='Computador'?a.tipo:a.categoria)}</td><td>${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono">${esc(a.serie||'')}${a.imei?'<br>'+esc(a.imei):''}</td><td class="sm">${[a.codigo,a.numero,a.anexo?'Anexo '+a.anexo:'',a.ip,a.clave_protegida?'🔒 clave (solo admin)':''].filter(Boolean).map(esc).join(' · ')}</td><td>${tagEstado(a.estado)}</td><td>${t?'<b>'+esc(nomC(t))+'</b>':esc(a.titular_texto)}<div class="mut sm">${esc(ubicTxt(a)||a.ubicacion||'')}</div></td></tr>`).join('')}</table>${L.length>400?'<div class="mut sm" style="padding:8px">Mostrando 400; usa los filtros.</div>':''}`;
 }
 V.bodega=()=>{
   return `<h1>Bodega y accesorios</h1><div class="sub">Accesorios y componentes comprados. Stock = compras registradas menos entregas.</div>
@@ -426,7 +435,8 @@ function activoForm(fid){
   <div class="row" id="naCel">${campo('naImei','IMEI')}${campo('naSim','Serie SIM')}${campo('naNum','Número')}</div>
   <div class="row" id="naIp">${campo('naMac','MAC')}${campo('naIpx','IP')}${campo('naAnexo','Anexo')}</div>
   <div class="row"><div><label class="f">Propiedad</label><select id="naProp" style="width:100%"><option>Arrendado</option><option>Propio</option></select></div><div><label class="f">Contrato de arriendo</label><select id="naCt" style="width:100%"><option value="">— Sin contrato —</option>${D.contratos.map(c=>`<option value="${c.id}">${esc(c.proveedor)} · ${esc(c.numero||'')}</option>`).join('')}</select></div></div>
-  <div class="row">${campo('naUbic','Ubicación',fid?F[fid].direccion:'Bodega')}${campo('naObs','Observaciones')}</div>
+  <div class="row">${campo('naSede','Sede',fid?sedeDe(F[fid]):'Nivel Central','list="dlSede"')}${campo('naPiso','Piso',fid?pisoDe(F[fid]):'')}${campo('naOf','Oficina',fid?'':'Bodega TI','list="dlOf"')}</div>${dlUbic()}
+  <div class="row">${campo('naUbic','Dirección / referencia',fid?F[fid].direccion:'Bodega')}${campo('naObs','Observaciones')}</div>
   <div class="bar" style="margin-top:16px"><button class="p" onclick="guardarActivo('${fid||''}')">${fid?'Registrar y asignar':'Registrar activo'}</button></div><div id="naErr"></div>`;
   naCampos(); openM();
 }
@@ -437,7 +447,7 @@ async function guardarActivo(fid){
   if(!naMarca.value.trim()||!naModelo.value.trim()||!serie) return err('Completa marca, modelo y serie');
   const dup=D.activos.find(a=>a.categoria===c&&(a.serie||'').toUpperCase()===serie);
   if(dup) return err('Ya existe un activo con esa serie ('+dup.marca+' '+dup.modelo+', '+dup.estado+')');
-  const r={categoria:c,tipo:naTipo.value,marca:naMarca.value.trim(),modelo:naModelo.value.trim(),serie,codigo:naCod.value.trim(),ubicacion:naUbic.value.trim(),obs:naObs.value.trim(),estado:c==='Equipo de oficina'?'En oficina':'Disponible',propiedad:naProp.value,contrato:naProp.value==='Arrendado'&&naCt.value?+naCt.value:null};
+  const r={categoria:c,tipo:naTipo.value,marca:naMarca.value.trim(),modelo:naModelo.value.trim(),serie,codigo:naCod.value.trim(),ubicacion:naUbic.value.trim(),sede:naSede.value.trim()||null,piso:naPiso.value.trim()||null,oficina:naOf.value.trim()||null,obs:naObs.value.trim(),estado:c==='Equipo de oficina'?'En oficina':'Disponible',propiedad:naProp.value,contrato:naProp.value==='Arrendado'&&naCt.value?+naCt.value:null};
   if(c==='Celular') Object.assign(r,{imei:naImei.value.trim(),sim:naSim.value.trim(),numero:naNum.value.trim()});
   if(c==='Teléfono IP') Object.assign(r,{mac:naMac.value.trim(),ip:naIpx.value.trim(),anexo:naAnexo.value.trim()});
   try{
@@ -507,7 +517,7 @@ function fichaContrato(id){
   const eq=D.activos.filter(a=>a.contrato===id), porCat={}; eq.forEach(a=>porCat[a.categoria]=(porCat[a.categoria]||0)+1);
   document.getElementById('mbody').innerHTML=`<h1>${esc(c.proveedor)} · ${esc(c.numero||'')}</h1><div class="sub">${tagEstado(ctEstado(c))} · ${fd(c.inicio)} al ${fd(c.termino)}${c.valor_mensual?' · '+clp(c.valor_mensual)+' mensual':''}</div>
   ${c.descripcion?`<div>${esc(c.descripcion)}</div>`:''}${c.soporte?`<div class="mut sm" style="margin-top:4px">Soporte: ${esc(c.soporte)}</div>`:''}
-  <div class="bar adm" style="margin-top:14px"><button class="p" onclick="vincularForm(${id})">Vincular equipos</button><button onclick="contratoForm(${id})">Editar</button></div>
+  <div class="bar adm" style="margin-top:14px"><button class="p" onclick="importEqForm(${id})">Importar planilla del proveedor</button><button onclick="vincularForm(${id})">Vincular equipos</button><button onclick="contratoForm(${id})">Editar</button></div>
   <div class="sec"><h3>Equipos vinculados (${eq.length})</h3><div class="mut sm" style="margin-bottom:6px">${Object.entries(porCat).map(([k,v])=>v+' '+k.toLowerCase()).join(' · ')||'Ninguno'}</div>
   ${eq.length?`<table><tr><th>Equipo</th><th>Serie</th><th>Estado</th><th>Titular</th></tr>${eq.map(a=>{const t=titular(a.id);return `<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria)} · ${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono">${esc(a.serie)}</td><td>${tagEstado(a.estado)}</td><td>${t?esc(nomC(t)):'—'}</td></tr>`;}).join('')}</table>`:''}</div>`;
   openM();
@@ -534,9 +544,9 @@ async function fichaActivo(aid){
   const ev=(D.eventos||[]).filter(e=>e.activo===aid).sort((x,y)=>String(y.fecha).localeCompare(String(x.fecha)));
   const det=[a.imei?'IMEI '+a.imei:'',a.sim?'SIM '+a.sim:'',a.numero?'N° '+a.numero:'',a.anexo?'Anexo '+a.anexo:'',a.mac?'MAC '+a.mac:'',a.ip?'IP '+a.ip:'',a.codigo?'Cód. '+a.codigo:''].filter(Boolean).join(' · ');
   document.getElementById('mbody').innerHTML=`<h1>${esc(a.categoria==='Computador'?a.tipo:a.categoria)} ${esc(a.marca)} ${esc(a.modelo)}</h1><div class="sub">${tagEstado(a.estado)} · Serie <span class="mono">${esc(a.serie||'—')}</span> · ${esc(a.propiedad||'')}${c?` · contrato <a href="javascript:fichaContrato(${c.id})">${esc(c.numero||c.proveedor)}</a> (término ${fd(c.termino)})`:a.propiedad==='Arrendado'?' · <span class="tag t-warn">sin contrato</span>':''}</div>
-  ${det?`<div class="mut sm">${esc(det)}</div>`:''}<div class="mut sm">${esc(a.ubicacion||'')} ${a.obs?'· '+esc(a.obs):''}</div>
+  ${det?`<div class="mut sm">${esc(det)}</div>`:''}<div class="sm" style="margin-top:4px">📍 ${esc(ubicTxt(a)||'Sin ubicación')}${a.auditado?` <span class="tag t-ok">visto en auditoría ${fd(a.auditado)}</span>`:''}</div><div class="mut sm">${a.ubicacion&&a.ubicacion!==a.sede?esc(a.ubicacion):''} ${a.obs?'· '+esc(a.obs):''}</div>
   ${t?`<div style="margin-top:10px">Asignado a <a href="javascript:ficha('${t.id}')"><b>${esc(nom(t))}</b></a> · ${esc(t.division)}</div>`:''}
-  <div class="bar adm" style="margin-top:14px"><button class="p" onclick="estadoForm('${aid}')">Cambiar estado</button>${a.propiedad==='Arrendado'?`<select onchange="cambiarContrato('${aid}',this.value)"><option value="">Contrato: ${c?esc(c.numero||c.proveedor):'ninguno'}</option>${D.contratos.filter(x=>x.id!==a.contrato).map(x=>`<option value="${x.id}">→ ${esc(x.proveedor)} · ${esc(x.numero||'')}</option>`).join('')}</select>`:''}</div>
+  <div class="bar adm" style="margin-top:14px"><button class="p" onclick="estadoForm('${aid}')">Cambiar estado</button><button onclick="ubicForm('${aid}')">Editar ubicación</button>${a.propiedad==='Arrendado'?`<select onchange="cambiarContrato('${aid}',this.value)"><option value="">Contrato: ${c?esc(c.numero||c.proveedor):'ninguno'}</option>${D.contratos.filter(x=>x.id!==a.contrato).map(x=>`<option value="${x.id}">→ ${esc(x.proveedor)} · ${esc(x.numero||'')}</option>`).join('')}</select>`:''}</div>
   <div class="sec"><h3>Historial de asignaciones (${hist.length})</h3>${hist.length?`<table><tr><th>Funcionario</th><th>Desde</th><th>Hasta</th><th>Actas</th></tr>${hist.map(x=>`<tr><td>${x.f?`<a href="javascript:ficha('${x.f.id}')">${esc(nomC(x.f))}</a>`:'—'} ${x.vigente?'<span class="tag t-pri">actual</span>':''}</td><td>${fd(x.desde)}</td><td>${x.vigente?'—':fd(x.hasta)}</td><td class="sm">${x.acta_entrega?`<a href="${esc(x.acta_entrega)}" target="_blank">entrega</a> `:''}${x.acta_devolucion?`<a href="${esc(x.acta_devolucion)}" target="_blank">devolución</a>`:''}</td></tr>`).join('')}</table>`:'<div class="mut">Nunca asignado</div>'}</div>
   <div class="sec"><h3>Estados y servicio técnico</h3>${ev.length?`<table><tr><th>Fecha</th><th>Estado</th><th>Detalle</th><th>Registró</th></tr>${ev.map(e=>`<tr><td>${fd(e.fecha)}</td><td>${tagEstado(e.estado)}</td><td class="sm">${esc(e.nota||'')}${e.caso?' · Caso '+esc(e.caso):''}${e.reemplazo&&A[e.reemplazo]?' · Reemplazo: '+esc(A[e.reemplazo].modelo+' '+A[e.reemplazo].serie):''}</td><td class="sm mut">${esc(e.usuario||'')}</td></tr>`).join('')}</table>`:'<div class="mut">Sin eventos registrados</div>'}</div>
   <div class="sec"><h3>Bitácora</h3><div id="faBit" class="mut sm">Cargando…</div></div>`;
@@ -683,7 +693,7 @@ async function exportarExcel(){
   const wb=XLSX.utils.book_new();
   const hoja=(nombre,filas,anchos)=>{ const ws=XLSX.utils.json_to_sheet(filas.length?filas:[{'Sin datos':''}]); if(filas.length){ ws['!autofilter']={ref:ws['!ref']}; ws['!cols']=Object.keys(filas[0]).map((k,i)=>({wch:(anchos&&anchos[i])||Math.min(45,Math.max(k.length+2,...filas.slice(0,200).map(r=>String(r[k]??'').length+1)))})); } XLSX.utils.book_append_sheet(wb,ws,nombre); };
   const tit=aid=>titular(aid);
-  hoja('Activos',D.activos.map(a=>{const t=tit(a.id);return {'Categoría':a.categoria,'Tipo':a.tipo,'Marca':a.marca,'Modelo':a.modelo,'N° de serie':a.serie,'IMEI':a.imei||'','Número':a.numero||'','Anexo':a.anexo||'','Código inventario':a.codigo||'','Estado':a.estado,'Propiedad':a.propiedad||'','Contrato':(ctDe(a)||{}).numero||'','Proveedor arriendo':(ctDe(a)||{}).proveedor||'','Término contrato':(ctDe(a)||{}).termino||'','Titular':t?nom(t):(a.titular_texto||''),'RUT titular':t?t.rut:'','División titular':t?t.division:'','Ubicación':a.ubicacion||'','Observaciones':a.obs||''};}));
+  hoja('Activos',D.activos.map(a=>{const t=tit(a.id);return {'Categoría':a.categoria,'Tipo':a.tipo,'Marca':a.marca,'Modelo':a.modelo,'N° de serie':a.serie,'IMEI':a.imei||'','Número':a.numero||'','Anexo':a.anexo||'','Código inventario':a.codigo||'','Estado':a.estado,'Propiedad':a.propiedad||'','Contrato':(ctDe(a)||{}).numero||'','Proveedor arriendo':(ctDe(a)||{}).proveedor||'','Término contrato':(ctDe(a)||{}).termino||'','Titular':t?nom(t):(a.titular_texto||''),'RUT titular':t?t.rut:'','División titular':t?t.division:'','Sede':a.sede||'','Piso':a.piso||'','Oficina':a.oficina||'','Dirección / referencia':a.ubicacion||'','Última auditoría':a.auditado||'','Observaciones':a.obs||''};}));
   hoja('Funcionarios',D.funcionarios.map(f=>{const v=vigentes(f.id);return {'RUT':f.rut,'Nombre':nom(f),'Correo':f.correo,'División':f.division,'Dirección':f.direccion||'','Piso':f.piso||'','Estado':f.estado,'Computadores':v.filter(x=>x.a.categoria==='Computador').length,'Pantallas':v.filter(x=>x.a.categoria==='Pantalla').length,'Celulares':v.filter(x=>x.a.categoria==='Celular').length,'Teléfonos IP':v.filter(x=>x.a.categoria==='Teléfono IP').length,'Licencias':licAsig(f.id).map(l=>l.prod+' '+l.plan).join(', '),'FEA':feaDe(f.id).filter(x=>x.estado==='Activa').map(x=>x.proveedor).join(', ')};}));
   hoja('Asignaciones vigentes',D.asignaciones.filter(x=>x.vigente&&F[x.funcionario]&&A[x.activo]).map(x=>{const f=F[x.funcionario],a=A[x.activo];return {'Funcionario':nom(f),'RUT':f.rut,'División':f.division,'Estado funcionario':f.estado,'Categoría':a.categoria,'Marca':a.marca,'Modelo':a.modelo,'N° de serie':a.serie,'IMEI':a.imei||'','Código inventario':a.codigo||'','Desde':x.desde||'','Acta de entrega':x.acta_entrega||'','Alerta':x.alerta||''};}));
   hoja('Historial devoluciones',D.asignaciones.filter(x=>!x.vigente&&F[x.funcionario]&&A[x.activo]).map(x=>{const f=F[x.funcionario],a=A[x.activo];return {'Funcionario':nom(f),'RUT':f.rut,'Categoría':a.categoria,'Marca':a.marca,'Modelo':a.modelo,'N° de serie':a.serie,'Hasta':x.hasta||'','Acta de devolución':x.acta_devolucion||''};}));
@@ -692,11 +702,265 @@ async function exportarExcel(){
   hoja('Licencias',D.licencias_asig.map(l=>{const p=D.licencias.find(x=>x.id===l.pool),f=F[l.funcionario];return {'Producto':p.producto,'Plan':p.producto==='Claude'?l.tipo:p.plan,'Titular':f?nom(f):(l.titular_texto||''),'Correo':l.correo||(f?f.correo:''),'Unidad':l.unidad||(f?f.division:''),'Desde':l.desde||'','Cuenta compartida':l.compartida?'Sí':'No'};}));
   hoja('Firma electrónica',D.fea.map(x=>{const f=F[x.funcionario];return {'Titular':f?nom(f):x.titular_texto,'RUT':x.rut,'Proveedor':x.proveedor,'Estado':x.estado,'Inicio':x.inicio||'','Vence':x.vence||'','Días para vencer':x.vence?days(x.vence):'','Observaciones':x.obs||''};}));
   hoja('Contratos',D.contratos.map(c=>({'Proveedor':c.proveedor,'N° contrato / OC':c.numero||'','Descripción':c.descripcion||'','Inicio':c.inicio||'','Término':c.termino||'','Días para término':c.termino?days(c.termino):'','Valor mensual':c.valor_mensual||'','Equipos vinculados':D.activos.filter(a=>a.contrato===c.id).length,'Soporte incluido':c.soporte||''})));
+  hoja('Auditorías',D.auditorias.map(x=>{const r=x.resumen||audResumen(x);return {'Auditoría':x.nombre,'Sede':x.sede,'Piso':x.piso||'Toda la sede','Estado':x.estado,'Inicio':x.inicio?new Date(x.inicio).toLocaleString('es-CL'):'','Cierre':x.cierre?new Date(x.cierre).toLocaleString('es-CL'):'','Responsable':x.usuario||'','Esperados':r.esperados,'Encontrados':r.encontrados,'En otra ubicación':r.otra,'No registrados':r.noreg,'Faltantes':r.faltantes};}));
   hoja('Bitácora',(D.bitacora||[]).map(b=>({'Fecha':new Date(b.fecha).toLocaleString('es-CL'),'Usuario':b.usuario,'Acción':ACC[b.accion]||b.accion,'Qué':bitQue(b),'Detalle':bitDet(b)})));
   hoja('Egresos pendientes',egresosPend().map(x=>({'Funcionario':nom(x.f),'RUT':x.f.rut,'División':x.f.division,'Activos por devolver':x.act.map(a=>a.a.categoria+' '+a.a.modelo+' ('+(a.a.serie||a.a.imei)+')').join('; '),'Licencias por liberar':x.lic.map(l=>l.prod+' '+l.plan).join(', '),'FEA vigente':x.fe.map(f=>f.proveedor).join(', ')})));
   XLSX.writeFile(wb,'Inventario_TI_'+TODAY+'.xlsx');
   toast('Planilla descargada');
 }
+// ---------- Ubicación estructurada (sede · piso · oficina) ----------
+const CIUDADES=['Arica','Iquique','Antofagasta','Copiapó','Coquimbo','Valparaíso','Rancagua','Talca','Chillán','Concepción','Temuco','Valdivia','Puerto Montt','Coyhaique','Punta Arenas'];
+const CANON_SEDE={'La Serena':'Coquimbo','Maule':'Talca'};
+const titulo=s=>String(s).toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase());
+function canonSede(r){ const n=norm2(r); const c=[...CIUDADES,...Object.keys(CANON_SEDE)].find(c=>n.includes(norm2(c))); return c?(CANON_SEDE[c]||c):r; }
+function sedeDe(f){ if(!f) return 'Nivel Central'; const p=String(f.piso||'').trim(), d=String(f.direccion||'').trim(); return canonSede(p&&!/^\d*$/.test(p)?titulo(p):(!d||/morand/i.test(d)?'Nivel Central':d)); }
+function pisoDe(f){ const p=String(f&&f.piso||'').trim(); return /^\d+$/.test(p)?p:''; }
+function ubicTxt(a){ return [a.sede,a.piso?'Piso '+a.piso:'',a.oficina].filter(Boolean).join(' · '); }
+function sedes(){ return [...new Set(['Nivel Central',...CIUDADES,...D.activos.map(a=>a.sede).filter(Boolean)])].sort((a,b)=>a==='Nivel Central'?-1:b==='Nivel Central'?1:a.localeCompare(b,'es')); }
+function dlUbic(){ return `<datalist id="dlSede">${sedes().map(x=>`<option value="${esc(x)}">`).join('')}</datalist><datalist id="dlOf">${[...new Set(['Bodega TI','Préstamo',...D.activos.map(a=>a.oficina).filter(Boolean)])].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`; }
+function ubicForm(aid){
+  const a=A[aid];
+  document.getElementById('mbody').innerHTML=`<button onclick="fichaActivo('${aid}')">← Volver</button><h1 style="margin-top:12px">Ubicación · ${esc(a.marca)} ${esc(a.modelo)}</h1><div class="sub">Serie <span class="mono">${esc(a.serie||'')}</span></div>
+  <div class="row">${campo('ubSede','Sede',a.sede||'','list="dlSede"')}${campo('ubPiso','Piso',a.piso||'')}${campo('ubOf','Oficina / sala',a.oficina||'','list="dlOf"')}</div>${dlUbic()}
+  <div class="mut sm" style="margin-top:6px">Al asignar un equipo a un funcionario, la sede y el piso se toman automáticamente de su ficha.</div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarUbic('${aid}')">Guardar</button></div><div id="ubErr"></div>`;
+}
+async function guardarUbic(aid){
+  const p={sede:canonSede(ubSede.value.trim())||null,piso:ubPiso.value.trim()||null,oficina:ubOf.value.trim()||null};
+  try{ await S.ubicar([aid],p); toast('Ubicación actualizada'); go._keep=true; go(); fichaActivo(aid); }catch(e){ ubErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+function sinAud12(){ return D.activos.filter(a=>!['Devuelto al proveedor','Extraviado'].includes(a.estado)&&(!a.auditado||days(a.auditado)<-365)); }
+
+// ---------- Importar planilla de equipos arrendados ----------
+const CAT_OPTS=[['Computador','Notebook'],['Computador','All-in-One'],['Computador','Desktop'],['Pantalla','Monitor'],['Celular','Celular'],['Teléfono IP','Teléfono IP'],['Equipo de oficina','Impresora'],['Equipo de oficina','Otro']];
+function catDe(t,def){
+  const s=norm2(t);
+  if(/notebook|laptop|portatil|ultrabook|thinkpad|latitude|elitebook|probook|travelmate|vivobook|ideapad|macbook/.test(s)) return ['Computador','Notebook'];
+  if(/all.?in.?one|\baio\b|todo en uno|imac/.test(s)) return ['Computador','All-in-One'];
+  if(/desktop|escritorio|\bcpu\b|torre|\bsff\b|mini ?pc|optiplex|prodesk|thinkcentre/.test(s)) return ['Computador','Desktop'];
+  if(/monitor|pantalla|display/.test(s)) return ['Pantalla','Monitor'];
+  if(/impresora|multifuncional|printer|plotter|laserjet/.test(s)) return ['Equipo de oficina','Impresora'];
+  if(/proyector/.test(s)) return ['Equipo de oficina','Proyector'];
+  if(/telefono ip|ip phone|voip|anexo/.test(s)) return ['Teléfono IP','Teléfono IP'];
+  if(/celular|smartphone|iphone|movil|galaxy/.test(s)) return ['Celular','Celular'];
+  if(/computador|\bpc\b/.test(s)) return ['Computador',def[0]==='Computador'?def[1]:'Notebook'];
+  return def;
+}
+async function leerLibro(file){
+  await cargarXLSX();
+  if(/\.csv$/i.test(file.name)){ const txt=await file.text(); const l1=txt.split(/\r?\n/)[0]; const fs=(l1.match(/;/g)||[]).length>(l1.match(/,/g)||[]).length?';':(l1.includes('\t')?'\t':','); return XLSX.read(txt,{type:'string',FS:fs,raw:true}); }
+  return XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});
+}
+const serieN=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,'');
+function importEqForm(cid){
+  const c=D.contratos.find(x=>x.id===cid);
+  document.getElementById('mbody').innerHTML=`<button onclick="fichaContrato(${cid})">← Volver</button><h1 style="margin-top:12px">Importar equipos · ${esc(c.proveedor)} ${esc(c.numero||'')}</h1>
+  <div class="sub">Sube la planilla de equipos que entrega el proveedor (Excel o CSV). Los equipos nuevos se crean como arrendados y vinculados a este contrato; los que ya existen (misma serie) solo se vinculan.</div>
+  <div class="card" style="background:var(--pri2);border-color:transparent"><div class="bar" style="margin:0"><input type="file" id="ieFile" accept=".xlsx,.xls,.xlsm,.csv" onchange="ieLeer(${cid},this.files[0])"><a href="javascript:plantillaEquipos()" class="sm">Descargar plantilla</a></div>
+  <div class="mut sm" style="margin-top:6px">Columnas que reconoce: <b>Serie</b> (obligatoria), Tipo de equipo, Marca, Modelo, Código, IMEI, Sede o ciudad, Piso, Oficina, Dirección.</div>
+  <label class="f">Si la planilla no indica el tipo de equipo, usar</label><select id="ieDef">${CAT_OPTS.map((o,i)=>`<option value="${i}">${o[0]} · ${o[1]}</option>`).join('')}</select></div>
+  <div id="ieRes" style="margin-top:10px"></div>`;
+  openM();
+}
+async function ieLeer(cid,file){
+  if(!file) return; const out=document.getElementById('ieRes'); let wb;
+  try{ wb=await leerLibro(file); }catch(e){ out.innerHTML='<span class="tag t-bad">No se pudo leer el archivo</span>'; return; }
+  const def=CAT_OPTS[+ieDef.value]; let mejor=null;
+  for(const nombre of wb.SheetNames){
+    const filas=XLSX.utils.sheet_to_json(wb.Sheets[nombre],{header:1,defval:'',raw:false});
+    for(let h=0;h<Math.min(filas.length,25);h++){
+      const H=filas[h].map(norm2), col=(re,no)=>H.findIndex(x=>re.test(x)&&!(no&&no.test(x)));
+      const c={serie:col(/serie|serial|^s\/?n$|^n[°º]? ?s$/,/sim/),tipo:col(/^tipo|categoria|^equipo|descripcion|producto|^item|articulo/),marca:col(/marca|fabricante/),modelo:col(/modelo/),cod:col(/codigo|etiqueta|inventario|activo fijo|^tag/,/postal/),imei:col(/imei/),sede:col(/sede|ciudad|region|comuna/),piso:col(/^piso/),of:col(/oficina|sala|^box/),dir:col(/ubicacion|direccion/)};
+      if(c.serie<0) continue;
+      const rows=[]; let sinSerie=0;
+      for(const f of filas.slice(h+1)){
+        const g=k=>c[k]>=0?String(f[c[k]]??'').trim():'';
+        const serie=serieN(g('serie'));
+        if(!serie){ if(g('modelo')||g('marca')) sinSerie++; continue; }
+        const [categoria,tipo]=catDe([g('tipo'),g('modelo'),g('marca')].join(' '),def);
+        rows.push({serie,categoria,tipo,marca:g('marca'),modelo:g('modelo'),codigo:g('cod'),imei:g('imei'),sede:g('sede')?canonSede(titulo(g('sede'))):'',piso:g('piso'),oficina:g('of'),ubicacion:g('dir')});
+      }
+      if(rows.length&&(!mejor||rows.length>mejor.rows.length)) mejor={hoja:nombre,rows,sinSerie};
+      break;
+    }
+  }
+  if(!mejor){ out.innerHTML='<span class="tag t-bad">No encontré una columna “Serie”. Usa la plantilla o renombra la columna.</span>'; return; }
+  const porSerie={}; D.activos.forEach(a=>{ [a.serie,a.imei].forEach(v=>{ const k=serieN(v); if(k&&!porSerie[k]) porSerie[k]=a; }); });
+  const vistos=new Set(); let dup=0; const nuevos=[], exist=[];
+  mejor.rows.forEach(r=>{ if(vistos.has(r.serie)){ dup++; return; } vistos.add(r.serie); const a=porSerie[r.serie]; if(a) exist.push({r,a}); else nuevos.push(r); });
+  window._ie={cid,nuevos,exist};
+  const otro=exist.filter(x=>x.a.contrato&&x.a.contrato!==cid).length, ya=exist.filter(x=>x.a.contrato===cid).length;
+  const sinMM=nuevos.filter(r=>!r.marca||!r.modelo).length;
+  const fila=(est,r,a)=>`<tr><td>${est}</td><td>${esc(a?a.categoria:r.categoria)}${(a?a.tipo:r.tipo)&&(a?a.categoria:r.categoria)==='Computador'?' · '+esc(a?a.tipo:r.tipo):''}</td><td>${esc(a?a.marca+' '+a.modelo:(r.marca+' '+r.modelo))}</td><td class="mono">${esc(r.serie)}</td><td class="sm">${esc(a?ubicTxt(a):[r.sede,r.piso?'Piso '+r.piso:'',r.oficina].filter(Boolean).join(' · '))}</td></tr>`;
+  out.innerHTML=`<div><span class="tag t-ok">${mejor.rows.length} filas leídas de “${esc(mejor.hoja)}”</span> <span class="tag t-pri">${nuevos.length} nuevos</span> <span class="tag t-mut">${exist.length} ya existen</span>${ya?` <span class="tag t-mut">${ya} ya vinculados a este contrato</span>`:''}${otro?` <span class="tag t-warn">${otro} están en otro contrato</span>`:''}${dup?` <span class="tag t-warn">${dup} series repetidas en el archivo</span>`:''}${mejor.sinSerie?` <span class="tag t-warn">${mejor.sinSerie} filas sin serie (omitidas)</span>`:''}${sinMM?` <span class="tag t-warn">${sinMM} nuevos sin marca o modelo</span>`:''}</div>
+  <div style="max-height:300px;overflow:auto;margin-top:8px"><table><tr><th>Resultado</th><th>Categoría</th><th>Equipo</th><th>Serie</th><th>Ubicación</th></tr>${nuevos.slice(0,150).map(r=>fila('<span class="tag t-pri">Nuevo</span>',r)).join('')}${exist.slice(0,150).map(x=>fila(x.a.contrato===cid?'<span class="tag t-mut">Ya vinculado</span>':x.a.contrato?'<span class="tag t-warn">Otro contrato</span>':'<span class="tag t-mut">Existente</span>',x.r,x.a)).join('')}</table></div>
+  ${exist.length?`<label class="check" style="margin-top:8px"><input type="checkbox" id="ieUb"> Actualizar también la ubicación de los equipos existentes con la de la planilla</label>`:''}
+  <div class="bar" style="margin-top:12px"><button class="p" id="ieBtn" onclick="ieGuardar()" ${nuevos.length||exist.length-ya?'':'disabled'}>Crear ${nuevos.length} nuevos y vincular ${exist.length-ya} existentes</button><span id="ieMsg" class="sm"></span></div>`;
+}
+async function ieGuardar(){
+  const {cid,nuevos,exist}=window._ie, ub=window.ieUb&&ieUb.checked, nz=v=>v||null;
+  const base='I'+Date.now().toString(36).toUpperCase();
+  const rows=nuevos.map((r,i)=>({id:base+'-'+(i+1),categoria:r.categoria,tipo:r.tipo,marca:r.marca,modelo:r.modelo,serie:r.serie,codigo:nz(r.codigo),imei:nz(r.imei),sede:nz(r.sede)||'Nivel Central',piso:nz(r.piso),oficina:nz(r.oficina)||(r.sede?null:'Bodega TI'),ubicacion:nz(r.ubicacion),estado:r.categoria==='Equipo de oficina'?'En oficina':'Disponible',propiedad:'Arrendado',contrato:cid}));
+  const links=exist.filter(x=>x.a.contrato!==cid||ub).map(x=>{ const p={contrato:cid,propiedad:'Arrendado'}; if(ub&&x.r.sede){ p.sede=x.r.sede; p.piso=nz(x.r.piso); p.oficina=nz(x.r.oficina); } return {id:x.a.id,patch:p}; });
+  ieBtn.disabled=true; ieMsg.textContent='Guardando…';
+  try{ await S.importarActivos(rows,links); toast(`${rows.length} equipos creados y ${links.length} vinculados`); go._keep=true; go(); fichaContrato(cid); }
+  catch(e){ ieBtn.disabled=false; ieMsg.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+async function plantillaEquipos(){
+  if(window.EXPORT_DISABLED){ toast('En la demo no se pueden descargar archivos; en el sistema real sí.'); return; }
+  try{ await cargarXLSX(); }catch(e){ toast(e.message); return; }
+  const wb=XLSX.utils.book_new(), ws=XLSX.utils.aoa_to_sheet([['Serie','Tipo de equipo','Marca','Modelo','Código','IMEI','Sede','Piso','Oficina'],['NXVVTAL0033160F0DA7600','Notebook','Acer','TravelMate P2','','','Nivel Central','5','Bodega TI'],['1CR0110918','Monitor','HP','P24 G5','','','Valdivia','','']]);
+  ws['!cols']=[{wch:26},{wch:16},{wch:12},{wch:20},{wch:14},{wch:18},{wch:16},{wch:6},{wch:16}];
+  XLSX.utils.book_append_sheet(wb,ws,'Equipos'); XLSX.writeFile(wb,'Plantilla_equipos_arrendados.xlsx');
+}
+
+// ---------- Auditoría física ----------
+let audSel=null, audStream=null, audLoop=null, audScanner=null, audUlt={v:'',t:0};
+const AUD_RES={'Encontrado':'t-ok','Otra ubicación':'t-warn','No registrado':'t-bad','Faltante':'t-bad'};
+function audEnAlcance(a,au){ return a.sede===au.sede&&(!au.piso||String(a.piso||'')===String(au.piso)); }
+function audEsperados(au){ return D.activos.filter(a=>audEnAlcance(a,au)&&!['Devuelto al proveedor','Extraviado'].includes(a.estado)); }
+function audItems(id){ return D.auditoria_items.filter(i=>i.auditoria===id); }
+function audResumen(au){
+  const it=audItems(au.id), n=r=>it.filter(i=>i.resultado===r).length;
+  const leidos=new Set(it.filter(i=>i.activo).map(i=>i.activo));
+  return {esperados:audEsperados(au).length,encontrados:n('Encontrado'),otra:n('Otra ubicación'),noreg:n('No registrado'),faltantes:au.estado==='Cerrada'?n('Faltante'):audEsperados(au).filter(a=>!leidos.has(a.id)).length};
+}
+V.auditoria=()=>{
+  if(audSel&&D.auditorias.find(x=>x.id===audSel)) return audVista(audSel);
+  audSel=null;
+  const porSede={}; D.activos.filter(a=>!['Devuelto al proveedor','Extraviado'].includes(a.estado)).forEach(a=>{ const k=a.sede||'Sin sede'; porSede[k]=porSede[k]||{t:0,s:0,u:''}; porSede[k].t++; if(!a.auditado||days(a.auditado)<-365) porSede[k].s++; if(a.auditado&&a.auditado>porSede[k].u) porSede[k].u=a.auditado; });
+  return `<div style="display:flex;justify-content:space-between;align-items:flex-start"><h1>Auditoría física</h1><button class="p adm" onclick="audForm()">+ Nueva auditoría</button></div>
+  <div class="sub">Recorre una sede o un piso escaneando el código de barras de la serie de fábrica, con la cámara del celular o un lector USB. El sistema muestra lo encontrado, lo que está en otra ubicación y lo que falta.</div>
+  <div class="card">${D.auditorias.length?`<table><tr><th>Auditoría</th><th>Alcance</th><th>Inicio</th><th>Estado</th><th>Esperados</th><th>Encontrados</th><th>Otra ubicación</th><th>No registrados</th><th>Faltantes</th></tr>${D.auditorias.slice().sort((a,b)=>String(b.inicio).localeCompare(String(a.inicio))).map(x=>{const r=x.resumen||audResumen(x);return `<tr class="click" onclick="audAbrir(${x.id})"><td><b>${esc(x.nombre)}</b><div class="mut sm">${esc(x.usuario||'')}</div></td><td>${esc(x.sede)}${x.piso?' · Piso '+esc(x.piso):''}</td><td>${x.inicio?new Date(x.inicio).toLocaleDateString('es-CL'):''}</td><td>${x.estado==='Abierta'?'<span class="tag t-warn">En curso</span>':'<span class="tag t-mut">Cerrada</span>'}</td><td>${r.esperados}</td><td>${r.encontrados}</td><td>${r.otra}</td><td>${r.noreg}</td><td>${x.estado==='Cerrada'?`<b>${r.faltantes}</b>`:`<span class="mut">${r.faltantes} pend.</span>`}</td></tr>`;}).join('')}</table>`:'<div class="empty">Aún no hay auditorías. Crea la primera con “+ Nueva auditoría”.</div>'}</div>
+  <div class="card" style="margin-top:14px"><h2>Cobertura por sede</h2><div class="mut sm" style="margin-bottom:6px">Equipos vigentes y cuántos no se han visto en una auditoría en los últimos 12 meses.</div>
+  <table><tr><th>Sede</th><th>Equipos</th><th>Sin auditar (12 meses)</th><th>Última auditoría</th></tr>${Object.entries(porSede).sort((a,b)=>b[1].t-a[1].t).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.t}</td><td>${v.s?`<span class="tag ${v.s===v.t?'t-warn':'t-mut'}">${v.s}</span>`:'<span class="tag t-ok">0</span>'}</td><td>${v.u?fd(v.u):'—'}</td></tr>`).join('')}</table></div>`;
+};
+function audAbrir(id){ audSel=id; if((location.hash||'').slice(1)!=='auditoria') location.hash='auditoria'; else go(); }
+function audVolver(){ audCamStop(); audSel=null; go(); }
+function audForm(){
+  const ss=sedes().filter(x=>D.activos.some(a=>a.sede===x));
+  document.getElementById('mbody').innerHTML=`<h1>Nueva auditoría física</h1>
+  <div class="row"><div><label class="f">Sede *</label><select id="auSede" onchange="auPisos()" style="width:100%">${ss.map(x=>`<option>${esc(x)}</option>`).join('')}</select></div><div><label class="f">Piso</label><select id="auPiso" style="width:100%"></select></div></div>
+  ${campo('auNom','Nombre','','placeholder="Se completa solo"')}
+  <div class="mut sm" id="auInfo" style="margin-top:6px"></div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="audCrear()">Comenzar auditoría</button></div><div id="auErr"></div>`;
+  auPisos(); openM();
+}
+function auPisos(){ const s=auSede.value, ps=[...new Set(D.activos.filter(a=>a.sede===s&&a.piso).map(a=>String(a.piso)))].sort((a,b)=>(+a||0)-(+b||0)); auPiso.innerHTML='<option value="">Toda la sede</option>'+ps.map(p=>`<option value="${esc(p)}">Piso ${esc(p)}</option>`).join(''); auPiso.onchange=auInfoF; auInfoF(); }
+function auInfoF(){ const au={sede:auSede.value,piso:auPiso.value}; auNom.placeholder=`${au.sede}${au.piso?' piso '+au.piso:''} · ${fd(TODAY)}`; auInfo.textContent=`Se esperan ${audEsperados(au).length} equipos en este alcance.`; }
+async function audCrear(){
+  const r={nombre:auNom.value.trim()||auNom.placeholder,sede:auSede.value,piso:auPiso.value||null};
+  try{ const id=await S.crearAuditoria(r); closeM(); audAbrir(id); }catch(e){ auErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+function audVista(id){
+  const au=D.auditorias.find(x=>x.id===id), abierta=au.estado==='Abierta';
+  return `<button onclick="audVolver()">← Auditorías</button>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-top:10px"><h1>${esc(au.nombre)}</h1><div class="bar" style="margin:0">${abierta?`<button class="adm" onclick="audBorrar(${id})">Eliminar</button><button class="p adm" onclick="audCerrarForm(${id})">Cerrar auditoría</button>`:`<button class="p" onclick="audExcel(${id})">Exportar a Excel</button>`}</div></div>
+  <div class="sub">${esc(au.sede)}${au.piso?' · Piso '+esc(au.piso):' · toda la sede'} · ${abierta?'<span class="tag t-warn">En curso</span>':'<span class="tag t-mut">Cerrada '+(au.cierre?new Date(au.cierre).toLocaleString('es-CL'):'')+'</span>'} · iniciada ${au.inicio?new Date(au.inicio).toLocaleString('es-CL'):''}${au.usuario?' por '+esc(au.usuario):''}</div>
+  ${abierta?`<div class="card adm" style="margin-bottom:14px"><div class="bar" style="margin:0"><input id="audIn" placeholder="Escanea o escribe la serie" autocomplete="off" style="flex:1;font-size:18px;padding:12px" class="mono"><button class="p" onclick="audLeer(audIn.value)">Registrar</button><button onclick="audCamara()" id="audCamBtn">📷 Usar cámara</button></div>
+  <div id="audCam" style="margin-top:8px"></div><div id="audMsg" style="margin-top:8px;font-size:16px;min-height:24px"></div>
+  <div class="mut sm">Con lector USB solo apunta y dispara: el lector escribe la serie y presiona Enter por ti. Con el celular usa “Usar cámara”. También se reconocen IMEI y código de inventario.</div></div>`:''}
+  <div id="audKpi"></div>
+  <div class="row" style="margin-top:14px;align-items:flex-start"><div class="card" id="audPend"></div><div class="card" id="audLec"></div></div>`;
+}
+function audMontar(){
+  if(!audSel) return; const el=document.getElementById('audIn');
+  if(el){ el.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); audLeer(el.value); } }; setTimeout(()=>el.focus(),50); }
+  audRefrescar();
+}
+function audRefrescar(){
+  const au=D.auditorias.find(x=>x.id===audSel); if(!au||!document.getElementById('audKpi')) return;
+  const it=audItems(au.id).slice().sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))), r=au.resumen||audResumen(au), abierta=au.estado==='Abierta';
+  const leidos=new Set(it.filter(i=>i.activo).map(i=>i.activo));
+  const pend=abierta?audEsperados(au).filter(a=>!leidos.has(a.id)):it.filter(i=>i.resultado==='Faltante').map(i=>A[i.activo]).filter(Boolean);
+  const lec=it.filter(i=>i.resultado!=='Faltante');
+  audKpi.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px"><div class="card kpi"><div class="l">Esperados</div><div class="v">${r.esperados}</div><div class="h">según el inventario</div></div><div class="card kpi"><div class="l">Encontrados</div><div class="v" style="color:var(--ok,#1a7f37)">${r.encontrados}</div><div class="h">${r.esperados?Math.round(r.encontrados/r.esperados*100):0}% del alcance</div></div><div class="card kpi"><div class="l">Otra ubicación / no registrados</div><div class="v">${r.otra} / ${r.noreg}</div><div class="h">revisar y corregir</div></div><div class="card kpi"><div class="l">${abierta?'Pendientes':'Faltantes'}</div><div class="v" style="color:${r.faltantes?'var(--bad,#c62828)':'inherit'}">${r.faltantes}</div><div class="h">${abierta?'al cerrar quedan como faltantes':'no se encontraron'}</div></div></div>`;
+  const tit=a=>{ const t=titular(a.id); return t?esc(nomC(t)):'—'; };
+  audPend.innerHTML=`<h2>${abierta?'Pendientes por encontrar':'Faltantes'} (${pend.length})</h2>${pend.length?`<div style="max-height:460px;overflow:auto"><table><tr><th>Equipo</th><th>Serie</th><th>Titular</th><th>Oficina</th></tr>${pend.map(a=>`<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria==='Computador'?a.tipo:a.categoria)} · ${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono sm">${esc(a.serie||a.imei||'')}</td><td>${tit(a)}</td><td class="sm">${esc([a.piso?'P'+a.piso:'',a.oficina].filter(Boolean).join(' · '))}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nada pendiente 🎉</div>'}`;
+  audLec.innerHTML=`<h2>Lecturas (${lec.length})</h2>${lec.length?`<div style="max-height:460px;overflow:auto"><table><tr><th>Hora</th><th>Serie leída</th><th>Resultado</th><th>Equipo / detalle</th></tr>${lec.map(i=>{const a=A[i.activo];return `<tr><td class="sm">${new Date(i.fecha).toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'})}</td><td class="mono sm">${esc(i.serie_leida||'')}</td><td><span class="tag ${AUD_RES[i.resultado]}">${esc(i.resultado)}</span></td><td class="sm">${a?`<a href="javascript:fichaActivo('${a.id}')">${esc(a.marca+' '+a.modelo)}</a> · ${tit(a)}`:'No existe en el inventario'}${i.nota?`<div class="mut">${esc(i.nota)}</div>`:''}${abierta&&a&&i.resultado==='Otra ubicación'&&!/movido/.test(i.nota||'')?` <button class="adm" style="padding:2px 8px;font-size:12px" onclick="audMover(${JSON.stringify(i.id)})">Mover aquí</button>`:''}${abierta&&!a?` <button class="adm" style="padding:2px 8px;font-size:12px" onclick="audRegistrar('${esc(i.serie_leida)}')">Registrar activo</button>`:''}</td></tr>`;}).join('')}</table></div>`:'<div class="empty">Escanea el primer equipo</div>'}`;
+}
+function audAviso(t,cls){ const m=document.getElementById('audMsg'); if(m) m.innerHTML=`<span class="tag ${cls}" style="font-size:15px;padding:6px 10px">${t}</span>`; try{ navigator.vibrate&&navigator.vibrate(cls==='t-ok'?60:[80,60,80]); }catch(e){} }
+async function audLeer(raw){
+  const s=serieN(raw), el=document.getElementById('audIn'); if(el) el.value=''; if(!s) return;
+  const au=D.auditorias.find(x=>x.id===audSel); if(!au||au.estado!=='Abierta') return;
+  const it=audItems(au.id);
+  if(it.some(i=>i.serie_leida===s)){ audAviso(esc(s)+' ya fue leído','t-mut'); return; }
+  const a=D.activos.find(x=>[x.serie,x.imei,x.codigo].some(v=>v&&serieN(v)===s));
+  if(a&&it.some(i=>i.activo===a.id)){ audAviso(esc(a.marca+' '+a.modelo)+' ya fue leído','t-mut'); return; }
+  let r, nota='';
+  if(!a) r='No registrado';
+  else if(audEnAlcance(a,au)){ r='Encontrado'; if(['Devuelto al proveedor','Extraviado'].includes(a.estado)) nota='Figuraba como '+a.estado+': revisar estado'; }
+  else { r='Otra ubicación'; nota='Registrado en '+(ubicTxt(a)||'sin ubicación'); }
+  try{ await S.audItem({auditoria:au.id,activo:a?a.id:null,serie_leida:s,resultado:r,nota}); }catch(e){ audAviso(esc(e.message),'t-bad'); return; }
+  audAviso(r==='Encontrado'?`✔ ${esc(a.marca+' '+a.modelo)} · ${esc(s)}`:r==='Otra ubicación'?`⚠ ${esc(a.marca+' '+a.modelo)} está registrado en ${esc(ubicTxt(a)||'otra ubicación')}`:`✖ ${esc(s)} no existe en el inventario`, AUD_RES[r]);
+  audRefrescar();
+}
+async function audMover(itemId){
+  const au=D.auditorias.find(x=>x.id===audSel), i=D.auditoria_items.find(x=>x.id===itemId); if(!au||!i||!i.activo) return;
+  const a=A[i.activo], p={sede:au.sede,piso:au.piso||(a.sede===au.sede?a.piso:null)};
+  try{ await S.ubicar([a.id],p); await S.audItemUpd(itemId,{nota:(i.nota?i.nota+' · ':'')+'movido a esta ubicación'}); toast('Ubicación corregida'); audRefrescar(); }catch(e){ toast(e.message); }
+}
+function audRegistrar(serie){ activoForm(); naSerie.value=serie; const au=D.auditorias.find(x=>x.id===audSel); if(au){ naSede.value=au.sede; naPiso.value=au.piso||''; naOf.value=''; } }
+function audCerrarForm(id){
+  const au=D.auditorias.find(x=>x.id===id), r=audResumen(au);
+  document.getElementById('mbody').innerHTML=`<h1>Cerrar auditoría</h1><div class="sub">${esc(au.nombre)}</div>
+  <div>Encontrados: <b>${r.encontrados}</b> de ${r.esperados} · En otra ubicación: <b>${r.otra}</b> · No registrados: <b>${r.noreg}</b></div>
+  <div class="alert ${r.faltantes?'bad':''}" style="margin-top:10px">${r.faltantes?`<b>${r.faltantes} equipos</b> no se leyeron y quedarán registrados como <b>faltantes</b>.`:'Se encontraron todos los equipos esperados.'}</div>
+  <div class="mut sm">Los equipos leídos quedan marcados con la fecha de hoy como “visto en auditoría”. Después de cerrar no se pueden agregar lecturas.</div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="audCerrar(${id})">Cerrar auditoría</button><button onclick="closeM()">Seguir escaneando</button></div><div id="acErr"></div>`;
+  openM();
+}
+async function audCerrar(id){
+  const au=D.auditorias.find(x=>x.id===id), it=audItems(id), leidos=new Set(it.filter(i=>i.activo).map(i=>i.activo));
+  const falt=audEsperados(au).filter(a=>!leidos.has(a.id)), r=audResumen(au);
+  try{ audCamStop(); await S.cerrarAuditoria(id,falt.map(a=>({auditoria:id,activo:a.id,serie_leida:a.serie||a.imei||'',resultado:'Faltante',nota:''})),{...r,faltantes:falt.length},[...leidos]); toast('Auditoría cerrada'); closeM(); audSel=id; go(); }
+  catch(e){ acErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+async function audBorrar(id){
+  const au=D.auditorias.find(x=>x.id===id);
+  document.getElementById('mbody').innerHTML=`<h1>Eliminar auditoría</h1><div>Se eliminará “${esc(au.nombre)}” con sus ${audItems(id).length} lecturas. Los equipos no cambian.</div><div class="bar" style="margin-top:14px"><button class="p" onclick="audBorrarOk(${id})">Eliminar</button><button onclick="closeM()">Cancelar</button></div>`; openM();
+}
+async function audBorrarOk(id){ try{ audCamStop(); await S.borrarAuditoria(id); audSel=null; toast('Auditoría eliminada'); go(); }catch(e){ toast(e.message); } }
+async function audExcel(id){
+  if(window.EXPORT_DISABLED){ toast('En la demo no se pueden descargar archivos; en el sistema real sí.'); return; }
+  try{ await cargarXLSX(); }catch(e){ toast(e.message); return; }
+  const au=D.auditorias.find(x=>x.id===id), r=au.resumen||audResumen(au), wb=XLSX.utils.book_new();
+  const res=XLSX.utils.aoa_to_sheet([['Auditoría',au.nombre],['Sede',au.sede],['Piso',au.piso||'Toda la sede'],['Inicio',au.inicio?new Date(au.inicio).toLocaleString('es-CL'):''],['Cierre',au.cierre?new Date(au.cierre).toLocaleString('es-CL'):''],['Responsable',au.usuario||''],[],['Esperados',r.esperados],['Encontrados',r.encontrados],['En otra ubicación',r.otra],['No registrados',r.noreg],['Faltantes',r.faltantes]]); res['!cols']=[{wch:20},{wch:40}];
+  const det=audItems(id).map(i=>{const a=A[i.activo]||{}, t=a.id?titular(a.id):null;return {'Resultado':i.resultado,'Serie leída':i.serie_leida||'','Categoría':a.categoria||'','Marca':a.marca||'','Modelo':a.modelo||'','Serie':a.serie||'','Titular':t?nom(t):'','Ubicación registrada':a.id?ubicTxt(a):'','Detalle':i.nota||'','Fecha':new Date(i.fecha).toLocaleString('es-CL'),'Usuario':i.usuario||''};});
+  const ws=XLSX.utils.json_to_sheet(det.length?det:[{'Sin lecturas':''}]); if(det.length){ ws['!autofilter']={ref:ws['!ref']}; ws['!cols']=Object.keys(det[0]).map(k=>({wch:Math.min(40,Math.max(k.length+2,...det.map(x=>String(x[k]).length+1)))})); }
+  XLSX.utils.book_append_sheet(wb,res,'Resumen'); XLSX.utils.book_append_sheet(wb,ws,'Detalle');
+  XLSX.writeFile(wb,'Auditoria_'+au.sede.replace(/\W+/g,'_')+'_'+TODAY+'.xlsx');
+}
+function cargarScript(src){ return new Promise((ok,ko)=>{ if(document.querySelector(`script[src="${src}"]`)) return ok(); const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>ko(new Error('No se pudo cargar '+src)); document.head.appendChild(s); }); }
+function audDetectado(v){ const now=Date.now(); if(v===audUlt.v&&now-audUlt.t<3000) return; audUlt={v,t:now}; audLeer(v); }
+async function audCamara(){
+  if(audStream||audScanner){ audCamStop(); return; }
+  const box=document.getElementById('audCam'), btn=document.getElementById('audCamBtn'); if(!box) return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ toast('Este navegador no permite usar la cámara'); return; }
+  if('BarcodeDetector' in window){
+    try{
+      const fmts=await BarcodeDetector.getSupportedFormats(); const det=new BarcodeDetector({formats:['code_128','code_39','code_93','ean_13','ean_8','itf','upc_a','qr_code','data_matrix'].filter(f=>fmts.includes(f))});
+      audStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
+      box.innerHTML='<video id="audVid" playsinline muted style="width:100%;max-width:460px;border-radius:10px;background:#000"></video>'; const v=document.getElementById('audVid'); v.srcObject=audStream; await v.play();
+      if(btn) btn.textContent='Detener cámara';
+      const tick=async()=>{ if(!audStream) return; try{ const r=await det.detect(v); if(r.length) audDetectado(r[0].rawValue); }catch(e){} audLoop=setTimeout(tick,200); }; tick(); return;
+    }catch(e){ audCamStop(); if(e&&e.name==='NotAllowedError'){ toast('Debes permitir el uso de la cámara'); return; } }
+  }
+  try{ await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js'); }catch(e){ toast('No se pudo cargar el lector de cámara'); return; }
+  box.innerHTML='<div id="audQr" style="width:100%;max-width:460px"></div>';
+  try{
+    const F_=window.Html5QrcodeSupportedFormats; audScanner=new Html5Qrcode('audQr',{verbose:false,formatsToSupport:[F_.CODE_128,F_.CODE_39,F_.CODE_93,F_.EAN_13,F_.ITF,F_.QR_CODE,F_.DATA_MATRIX]});
+    await audScanner.start({facingMode:'environment'},{fps:10,qrbox:{width:320,height:130}},txt=>audDetectado(txt),()=>{});
+    if(btn) btn.textContent='Detener cámara';
+  }catch(e){ audScanner=null; box.innerHTML=''; toast('No se pudo abrir la cámara'); }
+}
+function audCamStop(){
+  clearTimeout(audLoop); audLoop=null;
+  if(audStream){ audStream.getTracks().forEach(t=>t.stop()); audStream=null; }
+  if(audScanner){ const s=audScanner; audScanner=null; s.stop().catch(()=>{}).then(()=>{ try{ s.clear(); }catch(e){} }); }
+  const box=document.getElementById('audCam'); if(box) box.innerHTML=''; const btn=document.getElementById('audCamBtn'); if(btn) btn.textContent='📷 Usar cámara';
+}
+
 // ---------- router ----------
 function openM(){document.getElementById('modal').classList.add('on');}
 function closeM(){document.getElementById('modal').classList.remove('on');}
@@ -709,12 +973,14 @@ function go(){
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===view));
   document.getElementById('main').innerHTML=V[view]();
   if(view==='funcionarios'){renderF(); q.oninput=e=>{fq=e.target.value;renderF();}; document.getElementById('fe').onchange=e=>{fe=e.target.value;renderF();}; document.getElementById('fd').onchange=e=>{fdv=e.target.value;renderF();};}
-  if(view==='activos'){renderA(); document.getElementById('aq').oninput=e=>{aq=e.target.value;renderA();}; document.getElementById('ac').onchange=e=>{ac=e.target.value;renderA();}; document.getElementById('ae').onchange=e=>{ae=e.target.value;renderA();};}
+  if(view==='activos'){renderA(); document.getElementById('aq').oninput=e=>{aq=e.target.value;renderA();}; document.getElementById('ac').onchange=e=>{ac=e.target.value;renderA();}; document.getElementById('ae').onchange=e=>{ae=e.target.value;renderA();}; document.getElementById('asd').onchange=e=>{asd=e.target.value;renderA();};}
   if(view==='bitacora'){ if(S.cargarBitacora&&!D._bitOk){ document.getElementById('btab').innerHTML='<div class="empty">Cargando bitácora…</div>'; S.cargarBitacora().then(()=>{ if((location.hash||'').slice(1)==='bitacora') renderB(); }); } else renderB(); document.getElementById('bq').oninput=e=>{bq=e.target.value;renderB();}; document.getElementById('bt').onchange=e=>{bt=e.target.value;renderB();};}
+  if(view==='auditoria') audMontar();
+  if(view!=='auditoria') audCamStop();
   if(view==='fea'){renderFea(); document.getElementById('feq').oninput=e=>{feq=e.target.value;renderFea();}; document.getElementById('fee').onchange=e=>{fee=e.target.value;renderFea();};}
   setPill();
 }
-document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{location.hash=a.dataset.v;});
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{ if(a.dataset.v==='auditoria'){ audCamStop(); audSel=null; if((location.hash||'').slice(1)==='auditoria'){ go(); return; } } location.hash=a.dataset.v;});
 window.addEventListener('hashchange',go);
 document.getElementById('navLogo').src=LOGO_BLANCO;
 async function start(){ D = await S.load(); build(); DIVS=[...new Set(D.funcionarios.map(f=>f.division).filter(Boolean))].sort(); document.body.classList.toggle('lectura',ROL!=='admin'); go(); }
@@ -747,12 +1013,12 @@ const S = {
   async load(){
     const [funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, compra_items, entregas, observaciones] = await Promise.all(
       ['funcionarios','activos','asignaciones','licencias','licencias_asig','fea','productos','compras','compra_items','entregas','observaciones'].map(t => all(t, t==='entregas'?'id':null)));
-    const [contratos, eventos] = await Promise.all([all('contratos','id'), all('eventos_activo','id')]);
+    const [contratos, eventos, auditorias, auditoria_items] = await Promise.all([all('contratos','id'), all('eventos_activo','id'), all('auditorias','id').catch(() => []), all('auditoria_items','id').catch(() => [])]);
     const bitacora = [];
     productos.forEach(p => { p.ingresado = compra_items.filter(i => i.codigo === p.codigo).reduce((s,i) => s + i.cantidad, 0); p.precio = +p.precio; });
     compras.sort((a,b) => (b.fecha||'').localeCompare(a.fecha||''));
     compras.forEach(c => c.items = compra_items.filter(i => i.compra === c.id));
-    return { funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, entregas, observaciones, contratos, eventos, bitacora };
+    return { funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, entregas, observaciones, contratos, eventos, bitacora, auditorias, auditoria_items };
   },
   async reload(){ D = await this.load(); build(); },
   async cargarBitacora(){ const { data, error } = await sb.from('bitacora').select('*').order('fecha', { ascending:false }).limit(1000); D.bitacora = error ? [] : data; D._bitOk = true; },
@@ -778,6 +1044,23 @@ const S = {
   async crearContrato(c){ const { data, error } = await sb.from('contratos').insert(c).select('id').single(); if(error) throw new Error(error.message); await this.reload(); return data.id; },
   async editarContrato(id, patch){ ok(await sb.from('contratos').update(patch).eq('id', id)); await this.reload(); },
   async vincularContrato(ids, cid){ for(let i = 0; i < ids.length; i += 150) ok(await sb.from('activos').update({ contrato: cid }).in('id', ids.slice(i, i + 150))); await this.reload(); },
+  async ubicar(ids, patch){ for(let i = 0; i < ids.length; i += 150) ok(await sb.from('activos').update(patch).in('id', ids.slice(i, i + 150))); ids.forEach(id => { const a = D.activos.find(x => x.id === id); if(a) Object.assign(a, patch); }); build(); },
+  async importarActivos(rows, links){
+    for(let i = 0; i < rows.length; i += 200) ok(await sb.from('activos').insert(rows.slice(i, i + 200)));
+    const g = {}; links.forEach(l => { const k = JSON.stringify(l.patch); (g[k] = g[k] || []).push(l.id); });
+    for(const [k, ids] of Object.entries(g)) for(let i = 0; i < ids.length; i += 150) ok(await sb.from('activos').update(JSON.parse(k)).in('id', ids.slice(i, i + 150)));
+    await this.reload();
+  },
+  async crearAuditoria(r){ const { data, error } = await sb.from('auditorias').insert(r).select('*').single(); if(error) throw new Error(error.message); D.auditorias.push(data); return data.id; },
+  async audItem(it){ const { data, error } = await sb.from('auditoria_items').insert(it).select('*').single(); if(error) throw new Error(error.message); D.auditoria_items.push(data); return data.id; },
+  async audItemUpd(id, patch){ ok(await sb.from('auditoria_items').update(patch).eq('id', id)); const i = D.auditoria_items.find(x => x.id === id); if(i) Object.assign(i, patch); },
+  async cerrarAuditoria(id, faltantes, resumen, vistos){
+    for(let i = 0; i < faltantes.length; i += 200) ok(await sb.from('auditoria_items').insert(faltantes.slice(i, i + 200)));
+    for(let i = 0; i < vistos.length; i += 150) ok(await sb.from('activos').update({ auditado: hoy() }).in('id', vistos.slice(i, i + 150)));
+    ok(await sb.from('auditorias').update({ estado: 'Cerrada', cierre: new Date().toISOString(), resumen }).eq('id', id));
+    await this.reload();
+  },
+  async borrarAuditoria(id){ ok(await sb.from('auditorias').delete().eq('id', id)); D.auditorias = D.auditorias.filter(x => x.id !== id); D.auditoria_items = D.auditoria_items.filter(x => x.auditoria !== id); },
   async cambiarEstado(aid, r){
     if(r.funcionario) ok(await sb.from('asignaciones').update({ vigente:false, hasta:r.fecha }).eq('activo', aid).eq('vigente', true));
     ok(await sb.from('activos').update({ estado: r.estado }).eq('id', aid));
