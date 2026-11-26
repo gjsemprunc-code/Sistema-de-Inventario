@@ -78,7 +78,7 @@ label.f+input,label.f+select{width:100%}
   <a data-v="bodega"><span class="t">Bodega y accesorios</span></a>
   <a data-v="licencias"><span class="t">Licencias</span></a>
   <a data-v="fea"><span class="t">Firma electrónica</span></a>
-  <a data-v="contratos"><span class="t">Contratos de arriendo</span><span class="pill" id="pCt" style="display:none"></span></a>
+  <a data-v="contratos"><span class="t">Contratos y compras</span><span class="pill" id="pCt" style="display:none"></span></a>
   <a data-v="auditoria"><span class="t">Auditoría física</span></a>
   <a data-v="bitacora"><span class="t">Bitácora</span></a>
   <a data-v="egresos"><span class="t">Egresos</span><span class="pill" id="pEg"></span></a>
@@ -98,7 +98,7 @@ function build(){
   A = Object.fromEntries(D.activos.map(a=>[a.id,a]));
   P = Object.fromEntries(D.productos.map(p=>[p.codigo,p]));
   D.licencias_asig = D.licencias_asig.filter(l=>l.vigente!==false);
-  D.contratos = D.contratos||[]; D.eventos = D.eventos||[]; D.bitacora = D.bitacora||[]; D.auditorias = D.auditorias||[]; D.auditoria_items = D.auditoria_items||[];
+  D.contratos = D.contratos||[]; D.eventos = D.eventos||[]; D.bitacora = D.bitacora||[]; D.auditorias = D.auditorias||[]; D.contrato_items = D.contrato_items||[]; D.auditoria_items = D.auditoria_items||[];
   D.activos.forEach(a=>{ if(!a.propiedad) a.propiedad='Arrendado'; });
   D.activos.forEach(a=>{ if(a.sede) return;   // respaldo si aún no se ejecuta 06_ubicacion_auditoria.sql
     const x=D.asignaciones.find(z=>z.activo===a.id&&z.vigente), f=x&&F[x.funcionario];
@@ -150,7 +150,7 @@ V.panel=()=>{
   const eg=egresosPend();
   const dual=D.funcionarios.filter(f=>f.estado==='Activo'&&vigentes(f.id).filter(x=>x.a.categoria==='Pantalla').length>1);
   const multi=D.funcionarios.filter(f=>f.estado==='Activo'&&vigentes(f.id).filter(x=>x.a.categoria==='Computador').length>1);
-  const ctV=D.contratos.filter(c=>c.termino&&days(c.termino)<=90), stec=D.activos.filter(a=>a.estado==='En servicio técnico'), extr=D.activos.filter(a=>a.estado==='Extraviado'), sinCt=D.activos.filter(a=>a.propiedad==='Arrendado'&&!a.contrato&&!['Devuelto al proveedor'].includes(a.estado)&&a.categoria!=='Celular'&&a.categoria!=='Teléfono IP');
+  const ctV=D.contratos.filter(c=>c.termino&&days(c.termino)<=90&&(days(c.termino)>=-60||D.activos.some(a=>a.contrato===c.id&&a.estado!=='Devuelto al proveedor'))), stec=D.activos.filter(a=>a.estado==='En servicio técnico'), extr=D.activos.filter(a=>a.estado==='Extraviado'), sinCt=D.activos.filter(a=>a.propiedad==='Arrendado'&&!a.contrato&&!['Devuelto al proveedor'].includes(a.estado)&&a.categoria!=='Celular'&&a.categoria!=='Teléfono IP');
   const adobeU=D.licencias_asig.filter(l=>l.pool.startsWith('L-ADOBE')).length, adobeT=D.licencias.filter(l=>l.producto==='Adobe').reduce((s,l)=>s+l.cupos,0);
   return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h1>Panel</h1><button class="p" onclick="exportarExcel()">Exportar inventario a Excel</button></div><div class="sub">Inventario de equipos arrendados y accesorios propios · ${fd(TODAY)}</div>
   ${BANNER}
@@ -164,13 +164,15 @@ V.panel=()=>{
   </div>
   <div class="row" style="margin-top:14px">
    <div class="card"><h2>Alertas</h2>
-    ${ctV.map(c=>`<div class="alert ${days(c.termino)<0?'bad':''}"><b>Contrato ${esc(c.numero||c.proveedor)}</b> (${esc(c.proveedor)}) ${days(c.termino)<0?'venció el':'termina el'} ${fd(c.termino)}: ${D.activos.filter(a=>a.contrato===c.id&&a.estado!=='Devuelto al proveedor').length} equipos por devolver o renovar. <a href="javascript:fichaContrato(${c.id})">Ver</a></div>`).join('')}
+    ${ctV.map(c=>`<div class="alert ${days(c.termino)<0?'bad':''}"><b>Contrato ${esc(c.numero||c.proveedor)}</b> (${esc(c.proveedor)}) ${days(c.termino)<0?'venció el':'termina el'} ${fd(c.termino)}: ${(c.tipo||'Arriendo')==='Arriendo'?D.activos.filter(a=>a.contrato===c.id&&a.estado!=='Devuelto al proveedor').length+' equipos por devolver o renovar.':esc(ctResumen(c))+'. Evalúa la renovación.'} <a href="javascript:fichaContrato(${c.id})">Ver</a></div>`).join('')}
     ${stec.length?`<div class="alert"><b>${stec.length} equipo(s) en servicio técnico</b> del proveedor. <a href="javascript:verEstado('En servicio técnico')">Ver</a></div>`:''}
     ${extr.length?`<div class="alert bad"><b>${extr.length} equipo(s) extraviado(s)</b>: recuerda informar al proveedor. <a href="javascript:verEstado('Extraviado')">Ver</a></div>`:''}
     ${sinCt.length&&D.contratos.length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">${sinCt.length} equipos arrendados sin contrato vinculado. <a href="#contratos">Vincular</a></div>`:''}
     ${!D.contratos.length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">Aún no hay contratos de arriendo registrados. <a href="#contratos">Registrar contrato</a></div>`:''}
     ${D.auditorias.length&&sinAud12().length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">${sinAud12().length} equipos no se han visto en una auditoría física en los últimos 12 meses. <a href="#auditoria">Ver por sede</a></div>`:''}
     ${eg.length?`<div class="alert bad"><b>${eg.length} funcionarios inactivos</b> todavía tienen activos, licencias o FEA vigentes. <a href="#egresos">Revisar egresos</a></div>`:''}
+    ${PROV_FEA.map(p=>{const t=tokensProv(p);return t.comp&&t.disp<=3?`<div class="alert ${t.disp<=0?'bad':''}">${t.disp<=0?'<b>No quedan tokens</b>':`Quedan solo <b>${t.disp} tokens</b>`} de firma ${esc(p)}. <a href="#fea">Ver órdenes de compra</a></div>`:'';}).join('')}
+    ${D.licencias.filter(l=>l.producto==='Adobe').map(p=>{const u=D.licencias_asig.filter(l=>l.pool===p.id).length,c=cuposPool(p);return u>c?`<div class="alert bad"><b>Adobe ${esc(p.plan)}</b>: ${u} asignadas y solo ${c} cupos vigentes. <a href="#licencias">Revisar</a></div>`:'';}).join('')}
     ${fv.length?`<div class="alert"><b>${fv.length} firmas electrónicas</b> activas vencen en los próximos 60 días. <a href="#fea">Ver</a></div>`:''}
     ${bajos.map(p=>`<div class="alert">Stock bajo: ${esc(p.descripcion)} (${stock(p.codigo).stock})</div>`).join('')}
     ${multi.length?`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">${multi.length} funcionarios activos tienen 2 computadores asignados.</div>`:''}
@@ -303,21 +305,6 @@ async function doEntrega(){
   const f=F[fid]; const e={fecha:TODAY,codigo:cod,cantidad:n,funcionario:fid,titular_texto:nom(f),rut:f.rut,unidad:f.division,acta:''};
   try{ await S.entregar(e); toast('Entrega registrada'); go._keep=true; go(); const nueva=D.entregas.filter(x=>x.funcionario===fid&&x.codigo===cod).pop(); acta(fid,'entrega',{entregas:[nueva]}); }catch(er){ document.getElementById('eErr').innerHTML='<span class="tag t-bad">'+esc(er.message)+'</span>'; }
 }
-V.licencias=()=>{
-  const pools=D.licencias.filter(l=>l.producto==='Adobe');
-  const cfg=claudeCfg();
-  return `<h1>Licencias</h1><div class="sub">Cupos controlados: el sistema no permite asignar más licencias que las contratadas</div>
-  <div class="row">${pools.map(p=>{const as=D.licencias_asig.filter(l=>l.pool===p.id);return `<div class="card"><h2>Adobe ${esc(p.plan)}</h2><div class="mut">${as.length} de ${p.cupos} asignadas · <b>${p.cupos-as.length} disponibles</b></div><div class="meter"><i style="width:${as.length/p.cupos*100}%"></i></div>
-  <table style="margin-top:10px">${as.map(l=>{const f=F[l.funcionario];return `<tr ${f?`class="click" onclick="ficha('${f.id}')"`:''}><td>${f?esc(nomC(f)):esc(l.titular_texto)} ${l.compartida?'<span class="tag t-warn">cuenta compartida</span>':''}<div class="mut sm">${esc(l.correo)}</div></td><td class="sm">${esc(l.unidad)}</td><td class="sm">${fd(l.desde)}</td><td><button class="d sm adm" onclick="event.stopPropagation();libClaude(${l.id})">Liberar</button></td></tr>`;}).join('')}</table></div>`;}).join('')}</div>
-  <div class="card" style="margin-top:14px"><h2>Claude ${cfg?'· '+esc(cfg.plan):''}</h2>
-  ${cfg?claudeView(cfg):`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">Módulo listo para llenar. Configura el plan y los cupos cuando tengas la información.</div>
-   <div class="row"><div><label class="f">Plan</label><select id="cPlan"><option>Team</option><option>Enterprise</option></select></div>
-   <div><label class="f">Cupos Standard</label><input type="number" id="cStd" value="0" min="0"></div>
-   <div><label class="f">Cupos Premium</label><input type="number" id="cPrem" value="0" min="0"></div>
-   <div><label class="f">Renovación</label><input type="date" id="cRen"></div></div>
-   <div class="bar" style="margin-top:12px"><button class="p adm" onclick="saveClaude()">Guardar configuración</button></div>`}
-  </div>`;
-};
 function claudeView(cfg){
   const as=claudeAsig(); const usados=t=>as.filter(a=>a.tipo===t).length;
   const act=D.funcionarios.filter(f=>f.estado==='Activo'&&!as.some(a=>a.funcionario===f.id)).sort((a,b)=>nom(a).localeCompare(nom(b)));
@@ -329,16 +316,6 @@ async function saveClaude(){ try{ await S.claudeCfg({plan:cPlan.value,cupos_std:
 async function resetClaude(){ try{ await S.claudeCfg({pendiente:true}); go(); }catch(e){toast(e.message);} }
 async function asigClaude(){ const cfg=claudeCfg(),t=cT.value; const lim=t==='Standard'?cfg.std:cfg.prem; if(claudeAsig().filter(a=>a.tipo===t).length>=lim){cErr.innerHTML='<span class="tag t-bad">Sin cupos '+t+' disponibles</span>';return;} try{ await S.claudeAsignar(cF.value,t); go(); }catch(e){cErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>';} }
 async function libClaude(id){ try{ await S.licLiberar(id); go(); }catch(e){toast(e.message);} }
-let feq='',fee='Activa';
-V.fea=()=>`<h1>Firma electrónica avanzada</h1><div class="sub">E-cert Chile y Firma.cl en un solo listado, con alerta de vencimiento</div>
-  <div class="card"><div class="bar"><input type="search" id="feq" placeholder="Buscar nombre o RUT" value="${esc(feq)}"><select id="fee"><option value="">Todos</option>${['Activa','Pendiente','Inactiva'].map(s=>`<option ${s===fee?'selected':''}>${s}</option>`).join('')}</select></div><div id="fet"></div></div>`;
-function renderFea(){
-  const q=feq.toLowerCase();
-  const L=D.fea.filter(x=>(!fee||x.estado===fee)).filter(x=>!q||((F[x.funcionario]?nom(F[x.funcionario]):x.titular_texto)+' '+x.rut).toLowerCase().includes(q)).sort((a,b)=>(a.vence||'9')<(b.vence||'9')?-1:1);
-  document.getElementById('fet').innerHTML=`<table><tr><th>Titular</th><th>RUT</th><th>Proveedor</th><th>Estado</th><th>Inicio</th><th>Vence</th><th>Notas</th></tr>${L.map(x=>{const f=F[x.funcionario];const d=x.vence?days(x.vence):null;
-  const vt=x.vence?(x.estado==='Activa'&&d<0?`<span class="tag t-bad">Vencida ${fd(x.vence)}</span>`:x.estado==='Activa'&&d<=60?`<span class="tag t-warn">${fd(x.vence)} (${d} días)</span>`:fd(x.vence)):'—';
-  return `<tr ${f?`class="click" onclick="ficha('${f.id}')"`:''}><td>${f?'<b>'+esc(nomC(f))+'</b>'+(f.estado==='Inactivo'&&x.estado==='Activa'?' <span class="tag t-bad">funcionario inactivo</span>':''):esc(x.titular_texto)}</td><td class="mono">${esc(x.rut)}</td><td>${esc(x.proveedor)}</td><td>${tagEstado(x.estado)}</td><td>${fd(x.inicio)}</td><td>${vt}</td><td class="sm mut">${esc(x.obs)}</td></tr>`;}).join('')}</table>`;
-}
 V.egresos=()=>{
   const L=egresosPend();
   return `<h1>Egresos pendientes</h1><div class="sub">Funcionarios retirados que todavía tienen activos por devolver, licencias o FEA vigentes. Para registrar un retiro nuevo, abre la ficha del funcionario y presiona <b>Registrar retiro</b>.</div>
@@ -459,7 +436,7 @@ async function guardarActivo(fid){
 function licForm(fid){
   const f=F[fid], ya=D.licencias_asig.filter(l=>l.funcionario===fid).map(l=>l.pool+'|'+(l.tipo||''));
   const ops=[];
-  D.licencias.filter(l=>l.producto==='Adobe').forEach(p=>{ const u=D.licencias_asig.filter(l=>l.pool===p.id).length; ops.push({v:p.id+'|',t:`Adobe ${p.plan} — ${p.cupos-u} disponibles`,dis:p.cupos-u<=0||ya.includes(p.id+'|')}); });
+  D.licencias.filter(l=>l.producto==='Adobe').forEach(p=>{ const u=D.licencias_asig.filter(l=>l.pool===p.id).length; const cp=cuposPool(p); ops.push({v:p.id+'|',t:`Adobe ${p.plan} — ${cp-u} disponibles`,dis:cp-u<=0||ya.includes(p.id+'|')}); });
   const cfg=claudeCfg();
   if(cfg) ['Standard','Premium'].forEach(t=>{ const lim=t==='Standard'?cfg.std:cfg.prem, u=claudeAsig().filter(a=>a.tipo===t).length; if(lim) ops.push({v:'L-CLAUDE|'+t,t:`Claude ${t} — ${lim-u} disponibles`,dis:lim-u<=0||claudeAsig().some(a=>a.funcionario===fid)}); });
   document.getElementById('mbody').innerHTML=`<button onclick="ficha('${fid}')">← Volver</button><h1 style="margin-top:12px">Asignar licencia a ${esc(nomC(f))}</h1>
@@ -472,56 +449,198 @@ async function guardarLic(fid){
   try{ await S.asignarLicencia({pool,funcionario:fid,tipo:tipo||null,correo:f.correo,unidad:f.division}); toast('Licencia asignada'); go._keep=true; go(); const nl=D.licencias_asig.filter(l=>l.funcionario===fid&&l.pool===pool).pop(); acta(fid,'entrega',{lic:nl?[nl.id]:[]}); }
   catch(e){ document.getElementById('lErr').innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
 }
-function feaForm(fid){
-  const f=F[fid], hoy=TODAY, en2=new Date(new Date().setFullYear(new Date().getFullYear()+2)).toISOString().slice(0,10);
-  document.getElementById('mbody').innerHTML=`<button onclick="ficha('${fid}')">← Volver</button><h1 style="margin-top:12px">Registrar firma electrónica · ${esc(nomC(f))}</h1>
-  <div class="row"><div><label class="f">Proveedor</label><select id="feP" style="width:100%"><option>E-cert Chile</option><option>Firma.cl</option><option>Otro</option></select></div>
-  <div><label class="f">Estado</label><select id="feE" style="width:100%"><option>Pendiente</option><option>Activa</option></select></div></div>
-  <div class="row"><div><label class="f">Fecha de inicio</label><input type="date" id="feI" value="${hoy}" style="width:100%"></div><div><label class="f">Fecha de caducidad</label><input type="date" id="feV" value="${en2}" style="width:100%"></div></div>
-  ${campo('feO','Observaciones','','placeholder="Ej: enlace de enrolamiento enviado"')}
-  <div class="mut sm" style="margin-top:6px">El sistema avisará en el Panel cuando falten 60 días para la caducidad.</div>
-  <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarFea('${fid}')">Registrar</button></div><div id="feErr"></div>`;
+// ---------- Compras de licencias y tokens de firma ----------
+const TIPOS_CT=['Arriendo','Licencias','Firma electrónica','Otro'];
+const PROV_FEA=['E-cert Chile','Firma.cl','Otro'];
+function recursos(){ return [...D.licencias.filter(l=>l.producto!=='Claude').map(l=>({k:'P:'+l.id,t:l.producto+' '+l.plan})),...PROV_FEA.map(p=>({k:'F:'+p,t:'Tokens de firma · '+p}))]; }
+function itemsDe(cid){ return D.contrato_items.filter(i=>i.contrato===cid); }
+function itemVence(i){ const c=D.contratos.find(x=>x.id===i.contrato); return i.vence||(c&&c.termino)||null; }
+function itemVigente(i){ const v=itemVence(i); return !v||days(v)>=0; }
+function cuposPool(p){ const it=D.contrato_items.filter(i=>i.pool===p.id); return it.length?it.filter(itemVigente).reduce((s,i)=>s+i.cantidad,0):(p.cupos||0); }
+function tokensUsados(itemId){ return D.fea.filter(f=>f.compra===itemId).length; }
+function tokensProv(prov){ const it=D.contrato_items.filter(i=>i.fea_proveedor===prov), comp=it.reduce((s,i)=>s+i.cantidad,0), us=it.reduce((s,i)=>s+tokensUsados(i.id),0); return {comp,us,disp:comp-us,items:it}; }
+function itemTxt(i){ if(i.pool){ const p=D.licencias.find(l=>l.id===i.pool); return p?p.producto+' '+p.plan:i.pool; } return 'tokens '+i.fea_proveedor; }
+function ctResumen(c){ if((c.tipo||'Arriendo')==='Arriendo'&&!itemsDe(c.id).length) return D.activos.filter(a=>a.contrato===c.id).length+' equipos'; return itemsDe(c.id).map(i=>`${i.cantidad} ${itemTxt(i)}${i.fea_proveedor?` (${tokensUsados(i.id)} usados)`:''}`).join(' · ')||'—'; }
+function ocDe(f){ const i=f.compra&&D.contrato_items.find(x=>x.id===f.compra), c=i&&D.contratos.find(x=>x.id===i.contrato); return c?(c.numero||c.proveedor):''; }
+function mas2(d){ if(!d) return ''; const x=new Date(d+'T12:00:00'); x.setFullYear(x.getFullYear()+2); return x.toISOString().slice(0,10); }
+function ocsConTokens(prov,incluir){ return D.contrato_items.filter(i=>i.fea_proveedor===prov&&(i.cantidad-tokensUsados(i.id)>0||i.id===incluir)); }
+function ocOpts(prov,sel){ const L=ocsConTokens(prov,sel); return L.map(i=>{const c=D.contratos.find(x=>x.id===i.contrato);return `<option value="${i.id}" ${i.id===sel?'selected':''}>OC ${esc(c.numero||c.proveedor)} · quedan ${i.cantidad-tokensUsados(i.id)} de ${i.cantidad}</option>`;}).join('')+`<option value="" ${L.length&&sel!==''?'':'selected'}>Sin orden de compra (registro antiguo)</option>`; }
+
+// ---------- Licencias ----------
+V.licencias=()=>{
+  const pools=D.licencias.filter(l=>l.producto==='Adobe');
+  const cfg=claudeCfg();
+  const compras=D.contratos.filter(c=>itemsDe(c.id).some(i=>i.pool)).sort((a,b)=>String(b.inicio||b.creado||'').localeCompare(String(a.inicio||a.creado||'')));
+  return `<div style="display:flex;justify-content:space-between;align-items:flex-start"><h1>Licencias</h1><button class="p adm" onclick="contratoForm(0,'Licencias')">+ Registrar compra o renovación</button></div><div class="sub">Los cupos son la suma de las compras vigentes. El sistema no permite asignar más licencias que las contratadas.</div>
+  <div class="row">${pools.map(p=>{const as=D.licencias_asig.filter(l=>l.pool===p.id), cup=cuposPool(p), exc=as.length-cup;return `<div class="card"><h2>Adobe ${esc(p.plan)}</h2><div class="mut">${as.length} de ${cup} asignadas · <b>${Math.max(cup-as.length,0)} disponibles</b>${exc>0?` <span class="tag t-bad">excede en ${exc}: libera o compra más</span>`:''}</div><div class="meter"><i style="width:${cup?Math.min(as.length/cup*100,100):100}%"></i></div>
+  <table style="margin-top:10px">${as.map(l=>{const f=F[l.funcionario];return `<tr ${f?`class="click" onclick="ficha('${f.id}')"`:''}><td>${f?esc(nomC(f)):esc(l.titular_texto)} ${l.compartida?'<span class="tag t-warn">cuenta compartida</span>':''}<div class="mut sm">${esc(l.correo)}</div></td><td class="sm">${esc(l.unidad)}</td><td class="sm">${fd(l.desde)}</td><td><button class="d sm adm" onclick="event.stopPropagation();libClaude(${l.id})">Liberar</button></td></tr>`;}).join('')}</table></div>`;}).join('')}</div>
+  <div class="card" style="margin-top:14px"><h2>Compras y renovaciones</h2>${compras.length?`<table><tr><th>Orden de compra</th><th>Proveedor</th><th>Detalle</th><th>Vigencia</th><th>Estado</th><th>Monto</th></tr>${compras.map(c=>{const it=itemsDe(c.id).filter(i=>i.pool);const v=it.map(itemVence).filter(Boolean).sort()[0];const vig=it.some(itemVigente);return `<tr class="click" onclick="fichaContrato(${c.id})"><td><b>${esc(c.numero||'—')}</b></td><td>${esc(c.proveedor)}</td><td>${it.map(i=>i.cantidad+' '+esc(itemTxt(i))).join('<br>')}</td><td>${fd(c.inicio)} al ${v?fd(v):'—'}</td><td>${vig?(v&&days(v)<=60?`<span class="tag t-warn">vence en ${days(v)} días</span>`:'<span class="tag t-ok">Vigente</span>'):'<span class="tag t-mut">Vencida</span>'}</td><td>${c.monto?clp(c.monto):'—'}</td></tr>`;}).join('')}</table>`:'<div class="empty">Aún no hay compras registradas.</div>'}</div>
+  <div class="card" style="margin-top:14px"><h2>Claude ${cfg?'· '+esc(cfg.plan):''}</h2>
+  ${cfg?claudeView(cfg):`<div class="alert" style="border-color:var(--pri);background:var(--pri2)">Módulo listo para llenar. Configura el plan y los cupos cuando tengas la información.</div>
+   <div class="row"><div><label class="f">Plan</label><select id="cPlan"><option>Team</option><option>Enterprise</option></select></div>
+   <div><label class="f">Cupos Standard</label><input type="number" id="cStd" value="0" min="0"></div>
+   <div><label class="f">Cupos Premium</label><input type="number" id="cPrem" value="0" min="0"></div>
+   <div><label class="f">Renovación</label><input type="date" id="cRen"></div></div>
+   <div class="bar" style="margin-top:12px"><button class="p adm" onclick="saveClaude()">Guardar configuración</button></div>`}
+  </div>`;
+};
+
+// ---------- Firma electrónica ----------
+let feq='',fee='Activa';
+V.fea=()=>{
+  const provs=PROV_FEA.filter(p=>D.fea.some(f=>f.proveedor===p)||tokensProv(p).comp);
+  const ocs=D.contratos.filter(c=>itemsDe(c.id).some(i=>i.fea_proveedor)).sort((a,b)=>String(b.inicio||b.creado||'').localeCompare(String(a.inicio||a.creado||'')));
+  return `<div style="display:flex;justify-content:space-between;align-items:flex-start"><h1>Firma electrónica avanzada</h1><button class="p adm" onclick="contratoForm(0,'Firma electrónica')">+ Registrar orden de compra de tokens</button></div>
+  <div class="sub">Cada token se usa una vez. La firma rige 2 años desde que el funcionario descarga el certificado.</div>
+  <div class="row">${provs.map(p=>{const t=tokensProv(p), act=D.fea.filter(f=>f.proveedor===p&&f.estado==='Activa'), pv=act.filter(f=>f.vence&&days(f.vence)>=0&&days(f.vence)<=60).length, venc=act.filter(f=>f.vence&&days(f.vence)<0).length, pen=D.fea.filter(f=>f.proveedor===p&&f.estado==='Pendiente').length;
+    return `<div class="card"><h2>${esc(p)}</h2>${t.comp?`<div class="mut">Tokens: ${t.us} usados de ${t.comp} comprados · <b style="color:${t.disp<=3?'var(--bad,#c62828)':'inherit'}">${t.disp} disponibles</b></div><div class="meter"><i style="width:${Math.min(t.us/t.comp*100,100)}%"></i></div>`:'<div class="mut">Sin órdenes de compra registradas</div>'}
+    <div class="sm" style="margin-top:8px">${act.length} activas · ${pen} pendientes de descarga · ${pv?`<span class="tag t-warn">${pv} vencen en 60 días</span>`:'0 por vencer'}${venc?` · <span class="tag t-bad">${venc} vencidas</span>`:''}</div></div>`;}).join('')}</div>
+  ${ocs.length?`<div class="card" style="margin-top:14px"><h2>Órdenes de compra de tokens</h2><table><tr><th>Orden de compra</th><th>Proveedor</th><th>Fecha</th><th>Tokens</th><th>Usados</th><th>Disponibles</th><th>Monto</th></tr>${ocs.map(c=>{const it=itemsDe(c.id).filter(i=>i.fea_proveedor), n=it.reduce((s,i)=>s+i.cantidad,0), u=it.reduce((s,i)=>s+tokensUsados(i.id),0);return `<tr class="click" onclick="fichaContrato(${c.id})"><td><b>${esc(c.numero||'—')}</b></td><td>${esc(c.proveedor)}</td><td>${fd(c.inicio)}</td><td>${n}</td><td>${u}</td><td>${n-u?`<b>${n-u}</b>`:'<span class="tag t-mut">agotada</span>'}</td><td>${c.monto?clp(c.monto):'—'}</td></tr>`;}).join('')}</table></div>`:''}
+  <div class="card" style="margin-top:14px"><div class="bar"><input type="search" id="feq" placeholder="Buscar nombre o RUT" value="${esc(feq)}"><select id="fee"><option value="">Todos</option>${['Activa','Pendiente','Inactiva'].map(s=>`<option ${s===fee?'selected':''}>${s}</option>`).join('')}</select></div><div id="fet"></div></div>`;
+};
+function renderFea(){
+  const q=feq.toLowerCase();
+  const L=D.fea.filter(x=>(!fee||x.estado===fee)).filter(x=>!q||((F[x.funcionario]?nom(F[x.funcionario]):x.titular_texto)+' '+x.rut).toLowerCase().includes(q)).sort((a,b)=>(a.vence||'9')<(b.vence||'9')?-1:1);
+  document.getElementById('fet').innerHTML=`<table><tr><th>Titular</th><th>RUT</th><th>Proveedor</th><th>OC</th><th>Estado</th><th>Descarga</th><th>Vence</th><th>Notas</th><th></th></tr>${L.map(x=>{const f=F[x.funcionario];const d=x.vence?days(x.vence):null;
+  const vt=x.vence?(x.estado==='Activa'&&d<0?`<span class="tag t-bad">Vencida ${fd(x.vence)}</span>`:x.estado==='Activa'&&d<=60?`<span class="tag t-warn">${fd(x.vence)} (${d} días)</span>`:fd(x.vence)):'—';
+  const acc=x.estado==='Pendiente'?`<button class="sm adm" onclick="event.stopPropagation();descargaForm(${JSON.stringify(x.id)})">Registrar descarga</button>`:x.estado==='Activa'&&d!==null&&d<=60?`<button class="sm adm" onclick="event.stopPropagation();renovarForm(${JSON.stringify(x.id)})">Renovar</button>`:'';
+  return `<tr ${f?`class="click" onclick="ficha('${f.id}')"`:''}><td>${f?'<b>'+esc(nomC(f))+'</b>'+(f.estado==='Inactivo'&&x.estado==='Activa'?' <span class="tag t-bad">funcionario inactivo</span>':''):esc(x.titular_texto)}</td><td class="mono">${esc(x.rut)}</td><td>${esc(x.proveedor)}</td><td class="sm">${esc(ocDe(x))}</td><td>${tagEstado(x.estado)}</td><td>${fd(x.inicio)}</td><td>${vt}</td><td class="sm mut">${esc(x.obs)}</td><td>${acc}</td></tr>`;}).join('')}</table>`;
 }
-async function guardarFea(fid){
+function feaNombre(x){ const f=F[x.funcionario]; return f?nomC(f):x.titular_texto; }
+function descargaForm(id){
+  const x=D.fea.find(f=>f.id===id);
+  document.getElementById('mbody').innerHTML=`<h1>Registrar descarga del certificado</h1><div class="sub">${esc(feaNombre(x))} · ${esc(x.proveedor)}${ocDe(x)?' · OC '+esc(ocDe(x)):''}</div>
+  <div class="row"><div><label class="f">Fecha de descarga</label><input type="date" id="dsI" value="${TODAY}" style="width:100%" oninput="dsV.value=mas2(this.value)"></div><div><label class="f">Vence (2 años)</label><input type="date" id="dsV" value="${mas2(TODAY)}" style="width:100%"></div></div>
+  <div class="mut sm" style="margin-top:6px">La firma queda activa. Si la persona tenía otra firma activa del mismo proveedor, se marca como reemplazada.</div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarDescarga(${JSON.stringify(id)})">Guardar</button></div><div id="dsErr"></div>`;
+  openM();
+}
+async function guardarDescarga(id){
+  const x=D.fea.find(f=>f.id===id);
+  if(!dsI.value){ dsErr.innerHTML='<span class="tag t-bad">Indica la fecha de descarga</span>'; return; }
+  try{
+    await S.editarFea(id,{estado:'Activa',inicio:dsI.value,vence:dsV.value||mas2(dsI.value)});
+    const viejas=D.fea.filter(f=>f.id!==id&&f.estado==='Activa'&&f.proveedor===x.proveedor&&((x.funcionario&&f.funcionario===x.funcionario)||(x.rut&&f.rut===x.rut)));
+    for(const v of viejas) await S.editarFea(v.id,{estado:'Inactiva',obs:((v.obs?v.obs+' · ':'')+'Reemplazada por nueva firma '+fd(dsI.value))});
+    toast('Firma activa hasta '+fd(dsV.value||mas2(dsI.value))); closeM(); go();
+  }catch(e){ dsErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+function renovarForm(id){
+  const x=D.fea.find(f=>f.id===id);
+  document.getElementById('mbody').innerHTML=`<h1>Renovar firma electrónica</h1><div class="sub">${esc(feaNombre(x))} · actual vence ${fd(x.vence)}</div>
+  <div class="row"><div><label class="f">Proveedor</label><select id="rnP" style="width:100%" onchange="rnOC.innerHTML=ocOpts(this.value)">${PROV_FEA.map(p=>`<option ${p===x.proveedor?'selected':''}>${p}</option>`).join('')}</select></div><div><label class="f">Token de la orden de compra</label><select id="rnOC" style="width:100%">${ocOpts(x.proveedor)}</select></div></div>
+  <div class="mut sm" style="margin-top:6px">Se crea una firma nueva en estado <b>Pendiente</b>. Cuando el funcionario descargue el certificado, usa “Registrar descarga”: la firma anterior quedará como reemplazada.</div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarRenovar(${JSON.stringify(id)})">Asignar token</button></div><div id="rnErr"></div>`;
+  openM();
+}
+async function guardarRenovar(id){
+  const x=D.fea.find(f=>f.id===id);
+  try{ await S.crearFea({proveedor:rnP.value,estado:'Pendiente',funcionario:x.funcionario||null,titular_texto:x.funcionario?null:x.titular_texto,rut:x.rut,correo:x.correo,compra:rnOC.value?+rnOC.value||rnOC.value:null,obs:'Renovación de firma que vence '+fd(x.vence)}); toast('Token asignado: queda pendiente de descarga'); closeM(); fee='Pendiente'; go(); }
+  catch(e){ rnErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+function feaForm(fid){
   const f=F[fid];
-  try{ await S.crearFea({proveedor:feP.value,estado:feE.value,inicio:feI.value||null,vence:feV.value||null,obs:feO.value.trim(),funcionario:fid,rut:f.rut,correo:f.correo}); toast('Firma electrónica registrada'); go._keep=true; go(); ficha(fid); }
+  document.getElementById('mbody').innerHTML=`<button onclick="ficha('${fid}')">← Volver</button><h1 style="margin-top:12px">Registrar firma electrónica · ${esc(nomC(f))}</h1>
+  <div class="row"><div><label class="f">Proveedor</label><select id="feP" style="width:100%" onchange="feOC.innerHTML=ocOpts(this.value)">${PROV_FEA.map(p=>`<option>${p}</option>`).join('')}</select></div>
+  <div><label class="f">Token de la orden de compra</label><select id="feOC" style="width:100%">${ocOpts('E-cert Chile')}</select></div></div>
+  <div class="row"><div><label class="f">Estado</label><select id="feE" style="width:100%" onchange="feFechas()"><option value="Pendiente">Pendiente (aún no descarga el certificado)</option><option value="Activa">Activa (ya lo descargó)</option></select></div>
+  <div id="feFx"><label class="f">Fecha de descarga</label><input type="date" id="feI" value="${TODAY}" style="width:100%" oninput="feV.value=mas2(this.value)"></div><div id="feFv"><label class="f">Vence (2 años)</label><input type="date" id="feV" value="${mas2(TODAY)}" style="width:100%"></div></div>
+  ${campo('feO','Observaciones','','placeholder="Ej: enlace de enrolamiento enviado"')}
+  <div class="mut sm" style="margin-top:6px">El token se descuenta de la orden de compra al registrarlo. El Panel avisa cuando falten 60 días para el vencimiento.</div>
+  <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarFea('${fid}')">Registrar</button></div><div id="feErr"></div>`;
+  feFechas();
+}
+function feFechas(){ const a=feE.value==='Activa'; feFx.style.display=a?'':'none'; feFv.style.display=a?'':'none'; }
+async function guardarFea(fid){
+  const f=F[fid], act=feE.value==='Activa';
+  try{ await S.crearFea({proveedor:feP.value,estado:feE.value,inicio:act?feI.value||null:null,vence:act?(feV.value||mas2(feI.value)):null,obs:feO.value.trim(),funcionario:fid,rut:f.rut,correo:f.correo,compra:feOC.value?+feOC.value||feOC.value:null}); toast('Firma electrónica registrada'); go._keep=true; go(); ficha(fid); }
   catch(e){ document.getElementById('feErr').innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
 }
 
-// ---------- Contratos de arriendo ----------
+// ---------- Contratos y compras ----------
 function ctDe(a){ return a&&a.contrato?D.contratos.find(c=>c.id===a.contrato):null; }
 function ctEstado(c){ if(!c.termino) return 'Vigente'; const d=days(c.termino); return d<0?'Vencido':d<=90?'Por vencer':'Vigente'; }
+let ctT='';
 V.contratos=()=>{
   const sin=D.activos.filter(a=>a.propiedad==='Arrendado'&&!a.contrato&&a.estado!=='Devuelto al proveedor');
-  return `<div style="display:flex;justify-content:space-between;align-items:flex-start"><h1>Contratos de arriendo</h1><button class="p adm" onclick="contratoForm()">+ Nuevo contrato</button></div><div class="sub">Equipos, pantallas e impresoras son arrendados. El Panel avisa 90 días antes del término de cada contrato.</div>
-  <div class="card">${D.contratos.length?`<table><tr><th>Proveedor</th><th>N° contrato / OC</th><th>Inicio</th><th>Término</th><th>Estado</th><th>Equipos</th><th>Valor mensual</th></tr>${D.contratos.slice().sort((a,b)=>(a.termino||'9')<(b.termino||'9')?-1:1).map(c=>`<tr class="click" onclick="fichaContrato(${c.id})"><td><b>${esc(c.proveedor)}</b><div class="mut sm">${esc(c.descripcion||'')}</div></td><td>${esc(c.numero||'')}</td><td>${fd(c.inicio)}</td><td>${fd(c.termino)}${c.termino?`<div class="mut sm">${days(c.termino)<0?'hace '+(-days(c.termino)):'en '+days(c.termino)} días</div>`:''}</td><td>${tagEstado(ctEstado(c))}</td><td>${D.activos.filter(a=>a.contrato===c.id).length}</td><td>${c.valor_mensual?clp(c.valor_mensual):'—'}</td></tr>`).join('')}</table>`:'<div class="empty">Aún no hay contratos. Registra el primero con “+ Nuevo contrato”.</div>'}</div>
-  <div class="card" style="margin-top:14px"><h2>Equipos arrendados sin contrato vinculado <span class="tag t-warn">${sin.length}</span></h2><div class="mut sm">Abre un contrato y usa “Vincular equipos” para asociarlos, por ejemplo pegando la lista de series que entrega el proveedor.</div></div>`;
+  const L=D.contratos.filter(c=>!ctT||(c.tipo||'Arriendo')===ctT).sort((a,b)=>(a.termino||'9')<(b.termino||'9')?-1:1);
+  return `<div style="display:flex;justify-content:space-between;align-items:flex-start"><h1>Contratos y compras</h1><button class="p adm" onclick="contratoForm()">+ Nuevo contrato u orden de compra</button></div><div class="sub">Arriendo de equipos, compras de licencias y de tokens de firma electrónica. El Panel avisa 90 días antes del término.</div>
+  <div class="bar">${['',...TIPOS_CT].map(t=>`<button class="${t===ctT?'p':''}" onclick="ctT='${t}';go()">${t||'Todos'} (${D.contratos.filter(c=>!t||(c.tipo||'Arriendo')===t).length})</button>`).join('')}</div>
+  <div class="card">${L.length?`<table><tr><th>Tipo</th><th>Proveedor</th><th>N° contrato / OC</th><th>Inicio</th><th>Término</th><th>Estado</th><th>Contenido</th><th>Monto</th></tr>${L.map(c=>`<tr class="click" onclick="fichaContrato(${c.id})"><td class="sm">${esc(c.tipo||'Arriendo')}</td><td><b>${esc(c.proveedor)}</b><div class="mut sm">${esc(c.descripcion||'')}</div></td><td>${esc(c.numero||'')}</td><td>${fd(c.inicio)}</td><td>${fd(c.termino)}${c.termino?`<div class="mut sm">${days(c.termino)<0?'hace '+(-days(c.termino)):'en '+days(c.termino)} días</div>`:''}</td><td>${tagEstado(ctEstado(c))}</td><td class="sm">${esc(ctResumen(c))}</td><td>${c.monto?clp(c.monto):c.valor_mensual?clp(c.valor_mensual)+'/mes':'—'}</td></tr>`).join('')}</table>`:'<div class="empty">No hay registros. Usa “+ Nuevo contrato u orden de compra”.</div>'}</div>
+  ${sin.length&&(!ctT||ctT==='Arriendo')?`<div class="card" style="margin-top:14px"><h2>Equipos arrendados sin contrato vinculado <span class="tag t-warn">${sin.length}</span></h2><div class="mut sm">Abre un contrato de arriendo y usa “Importar planilla del proveedor” o “Vincular equipos”.</div></div>`:''}`;
 };
-function contratoForm(id){
-  const c=id?D.contratos.find(x=>x.id===id):{};
-  document.getElementById('mbody').innerHTML=`${id?`<button onclick="fichaContrato(${id})">← Volver</button>`:''}<h1 style="margin-top:${id?12:0}px">${id?'Editar contrato':'Nuevo contrato de arriendo'}</h1>
-  <div class="row">${campo('ctProv','Proveedor *',c.proveedor)}${campo('ctNum','N° contrato / OC / convenio marco',c.numero)}</div>
-  ${campo('ctDesc','Descripción',c.descripcion,'placeholder="Ej: Arriendo de notebooks y pantallas 2025-2027"')}
-  <div class="row"><div><label class="f">Inicio</label><input type="date" id="ctIni" value="${c.inicio||''}" style="width:100%"></div><div><label class="f">Término *</label><input type="date" id="ctTer" value="${c.termino||''}" style="width:100%"></div>${campo('ctVal','Valor mensual (CLP)',c.valor_mensual,'type="number" min="0"')}</div>
-  ${campo('ctSop','Soporte incluido',c.soporte,'placeholder="Ej: reemplazo en 48 h, mesa de ayuda del proveedor"')}${campo('ctObs','Observaciones',c.obs)}
+function itFila(i){
+  const r=recursos();
+  return `<div class="ctIt" data-id="${i.id||''}" style="display:grid;grid-template-columns:minmax(160px,2fr) minmax(70px,.7fr) minmax(130px,1.2fr) minmax(90px,1fr) auto;gap:8px;align-items:end;margin-top:6px"><div><label class="f">Producto</label><select class="itR" style="width:100%">${r.map(o=>`<option value="${esc(o.k)}" ${o.k===(i.pool?'P:'+i.pool:i.fea_proveedor?'F:'+i.fea_proveedor:'')?'selected':''}>${esc(o.t)}</option>`).join('')}</select></div>
+  <div><label class="f">Cantidad</label><input type="number" class="itC" min="1" value="${i.cantidad||''}" style="width:100%"></div>
+  <div><label class="f">Vence (opcional)</label><input type="date" class="itV" value="${i.vence||''}" style="width:100%"></div>
+  <div><label class="f">Precio unitario</label><input type="number" class="itP" min="0" value="${i.precio_unit??''}" style="width:100%"></div>
+  <div><button class="d" onclick="this.closest('.ctIt').remove()" title="Quitar">✕</button></div></div>`;
+}
+function ctTipoCambio(){
+  const t=ctTipo.value, arr=t==='Arriendo';
+  ctItems.style.display=arr?'none':''; ctValW.style.display=arr?'':'none'; ctSopW.style.display=arr?'':'none';
+  ctTerL.textContent=arr?'Término *':t==='Firma electrónica'?'Vigencia de la OC (opcional)':'Término de la suscripción';
+  if(!arr&&!document.querySelector('.ctIt')){ const pre=t==='Firma electrónica'?{fea_proveedor:'E-cert Chile'}:t==='Licencias'?{pool:(D.licencias.find(l=>l.producto==='Adobe')||{}).id}:{}; ctLista.insertAdjacentHTML('beforeend',itFila(pre)); }
+}
+function contratoForm(id,tipoPre){
+  const c=id?D.contratos.find(x=>x.id===id):{tipo:tipoPre||'Arriendo',proveedor:tipoPre==='Licencias'?'Adobe':''};
+  const tipo=c.tipo||'Arriendo';
+  document.getElementById('mbody').innerHTML=`${id?`<button onclick="fichaContrato(${id})">← Volver</button>`:''}<h1 style="margin-top:${id?12:0}px">${id?'Editar':'Nuevo contrato u orden de compra'}</h1>
+  <div class="row"><div><label class="f">Tipo</label><select id="ctTipo" style="width:100%" onchange="ctTipoCambio()">${TIPOS_CT.map(t=>`<option ${t===tipo?'selected':''}>${t}</option>`).join('')}</select></div>${campo('ctProv','Proveedor *',c.proveedor)}${campo('ctNum','N° contrato / OC / convenio marco',c.numero)}</div>
+  ${campo('ctDesc','Descripción',c.descripcion,'placeholder="Ej: Renovación anual Acrobat Pro"')}
+  <div class="row"><div><label class="f">Inicio</label><input type="date" id="ctIni" value="${c.inicio||''}" style="width:100%"></div><div><label class="f" id="ctTerL">Término *</label><input type="date" id="ctTer" value="${c.termino||''}" style="width:100%"></div><div id="ctValW">${campo('ctVal','Valor mensual (CLP)',c.valor_mensual,'type="number" min="0"')}</div>${campo('ctMon','Monto total (CLP)',c.monto,'type="number" min="0"')}</div>
+  <div id="ctItems" class="sec"><h3>Detalle de lo adquirido</h3><div id="ctLista">${(id?itemsDe(id):[]).map(itFila).join('')}</div><button style="margin-top:8px" onclick="ctLista.insertAdjacentHTML('beforeend',itFila({}))">+ Agregar producto</button>
+  <div class="mut sm" style="margin-top:4px">Las licencias suman cupos mientras estén vigentes. Los tokens de firma se descuentan al asignarlos y no vencen hasta que el funcionario descarga el certificado.</div></div>
+  <div id="ctSopW">${campo('ctSop','Soporte incluido',c.soporte,'placeholder="Ej: reemplazo en 48 h, mesa de ayuda del proveedor"')}</div>${campo('ctObs','Observaciones',c.obs)}
   <div class="bar" style="margin-top:14px"><button class="p" onclick="guardarContrato(${id||0})">${id?'Guardar cambios':'Crear contrato'}</button></div><div id="ctErr"></div>`;
-  openM();
+  ctTipoCambio(); openM();
 }
 async function guardarContrato(id){
-  if(!ctProv.value.trim()||!ctTer.value){ ctErr.innerHTML='<span class="tag t-bad">Completa proveedor y fecha de término</span>'; return; }
-  const r={proveedor:ctProv.value.trim(),numero:ctNum.value.trim(),descripcion:ctDesc.value.trim(),inicio:ctIni.value||null,termino:ctTer.value,valor_mensual:ctVal.value?+ctVal.value:null,soporte:ctSop.value.trim(),obs:ctObs.value.trim()};
-  try{ const nid=id?(await S.editarContrato(id,r),id):await S.crearContrato(r); toast(id?'Contrato actualizado':'Contrato creado'); go._keep=true; go(); fichaContrato(nid); }catch(e){ ctErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+  const tipo=ctTipo.value, err=t=>ctErr.innerHTML='<span class="tag t-bad">'+t+'</span>';
+  if(!ctProv.value.trim()) return err('Completa el proveedor');
+  if(tipo==='Arriendo'&&!ctTer.value) return err('Completa la fecha de término');
+  const items=tipo==='Arriendo'?[]:[...document.querySelectorAll('.ctIt')].map(el=>{ const k=el.querySelector('.itR').value, idv=el.dataset.id; return {id:idv?(+idv||idv):null,pool:k.startsWith('P:')?k.slice(2):null,fea_proveedor:k.startsWith('F:')?k.slice(2):null,cantidad:+el.querySelector('.itC').value,vence:el.querySelector('.itV').value||null,precio_unit:el.querySelector('.itP').value?+el.querySelector('.itP').value:null}; });
+  if(tipo!=='Arriendo'&&tipo!=='Otro'&&!items.length) return err('Agrega al menos un producto con su cantidad');
+  if(items.some(i=>!(i.cantidad>0))) return err('Cada producto necesita una cantidad mayor a 0');
+  for(const i of items) if(i.id&&i.fea_proveedor&&tokensUsados(i.id)>i.cantidad) return err(`Ya se usaron ${tokensUsados(i.id)} tokens de esa orden: la cantidad no puede ser menor`);
+  const quitados=id?itemsDe(id).filter(x=>!items.some(i=>i.id===x.id)&&tokensUsados(x.id)):[];
+  if(quitados.length) return err('No puedes quitar un producto con tokens ya asignados');
+  const r={tipo,proveedor:ctProv.value.trim(),numero:ctNum.value.trim(),descripcion:ctDesc.value.trim(),inicio:ctIni.value||null,termino:ctTer.value||null,valor_mensual:tipo==='Arriendo'&&ctVal.value?+ctVal.value:null,monto:ctMon.value?+ctMon.value:null,soporte:tipo==='Arriendo'?ctSop.value.trim():'',obs:ctObs.value.trim()};
+  try{ const nid=id?(await S.editarContrato(id,r),id):await S.crearContrato(r); if(tipo!=='Arriendo'||(id&&itemsDe(id).length)) await S.guardarItems(nid,items); toast(id?'Guardado':'Registrado'); go._keep=true; go(); fichaContrato(nid); }catch(e){ err(esc(e.message)); }
 }
 function fichaContrato(id){
   const c=D.contratos.find(x=>x.id===id); if(!c) return;
+  const tipo=c.tipo||'Arriendo', arr=tipo==='Arriendo', its=itemsDe(id);
   const eq=D.activos.filter(a=>a.contrato===id), porCat={}; eq.forEach(a=>porCat[a.categoria]=(porCat[a.categoria]||0)+1);
-  document.getElementById('mbody').innerHTML=`<h1>${esc(c.proveedor)} · ${esc(c.numero||'')}</h1><div class="sub">${tagEstado(ctEstado(c))} · ${fd(c.inicio)} al ${fd(c.termino)}${c.valor_mensual?' · '+clp(c.valor_mensual)+' mensual':''}</div>
-  ${c.descripcion?`<div>${esc(c.descripcion)}</div>`:''}${c.soporte?`<div class="mut sm" style="margin-top:4px">Soporte: ${esc(c.soporte)}</div>`:''}
-  <div class="bar adm" style="margin-top:14px"><button class="p" onclick="importEqForm(${id})">Importar planilla del proveedor</button><button onclick="vincularForm(${id})">Vincular equipos</button><button onclick="contratoForm(${id})">Editar</button></div>
-  <div class="sec"><h3>Equipos vinculados (${eq.length})</h3><div class="mut sm" style="margin-bottom:6px">${Object.entries(porCat).map(([k,v])=>v+' '+k.toLowerCase()).join(' · ')||'Ninguno'}</div>
-  ${eq.length?`<table><tr><th>Equipo</th><th>Serie</th><th>Estado</th><th>Titular</th></tr>${eq.map(a=>{const t=titular(a.id);return `<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria)} · ${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono">${esc(a.serie)}</td><td>${tagEstado(a.estado)}</td><td>${t?esc(nomC(t)):'—'}</td></tr>`;}).join('')}</table>`:''}</div>`;
+  const feaIt=its.filter(i=>i.fea_proveedor), emitidas=D.fea.filter(f=>feaIt.some(i=>i.id===f.compra));
+  document.getElementById('mbody').innerHTML=`<div class="mut sm">${esc(tipo)}</div><h1>${esc(c.proveedor)} · ${esc(c.numero||'')}</h1><div class="sub">${tagEstado(ctEstado(c))} · ${fd(c.inicio)} al ${fd(c.termino)}${c.valor_mensual?' · '+clp(c.valor_mensual)+' mensual':''}${c.monto?' · '+clp(c.monto)+' total':''}</div>
+  ${c.descripcion?`<div>${esc(c.descripcion)}</div>`:''}${c.soporte?`<div class="mut sm" style="margin-top:4px">Soporte: ${esc(c.soporte)}</div>`:''}${c.obs?`<div class="mut sm" style="margin-top:4px">${esc(c.obs)}</div>`:''}
+  <div class="bar adm" style="margin-top:14px">${arr?`<button class="p" onclick="importEqForm(${id})">Importar planilla del proveedor</button><button onclick="vincularForm(${id})">Vincular equipos</button>`:''}${feaIt.length?`<button class="p" onclick="vincFeaForm(${id})">Vincular firmas ya emitidas</button>`:''}<button onclick="contratoForm(${id})">Editar</button></div>
+  ${its.length?`<div class="sec"><h3>Detalle de lo adquirido</h3><table><tr><th>Producto</th><th>Cantidad</th><th>Uso</th><th>Vence</th><th>Precio unitario</th></tr>${its.map(i=>{const u=i.fea_proveedor?tokensUsados(i.id):null, v=itemVence(i);return `<tr><td>${esc(itemTxt(i).replace(/^tokens/,'Tokens de firma'))}</td><td>${i.cantidad}</td><td>${i.fea_proveedor?`${u} usados · <b>${i.cantidad-u} disponibles</b>`:itemVigente(i)?'<span class="tag t-ok">suma cupos</span>':'<span class="tag t-mut">vencida, ya no suma</span>'}</td><td>${i.fea_proveedor?'<span class="mut sm">2 años desde la descarga</span>':v?fd(v):'—'}</td><td>${i.precio_unit?clp(i.precio_unit):'—'}</td></tr>`;}).join('')}</table></div>`:''}
+  ${feaIt.length?`<div class="sec"><h3>Firmas emitidas con esta orden (${emitidas.length})</h3>${emitidas.length?`<table><tr><th>Titular</th><th>Estado</th><th>Descarga</th><th>Vence</th></tr>${emitidas.map(x=>`<tr><td>${esc(feaNombre(x))}</td><td>${tagEstado(x.estado)}</td><td>${fd(x.inicio)}</td><td>${fd(x.vence)}</td></tr>`).join('')}</table>`:'<div class="mut sm">Aún no se asignan tokens de esta orden. Se asignan desde la ficha del funcionario (“Registrar firma”) o con “Vincular firmas ya emitidas”.</div>'}</div>`:''}
+  ${arr||eq.length?`<div class="sec"><h3>Equipos vinculados (${eq.length})</h3><div class="mut sm" style="margin-bottom:6px">${Object.entries(porCat).map(([k,v])=>v+' '+k.toLowerCase()).join(' · ')||'Ninguno'}</div>
+  ${eq.length?`<table><tr><th>Equipo</th><th>Serie</th><th>Estado</th><th>Titular</th></tr>${eq.map(a=>{const t=titular(a.id);return `<tr class="click" onclick="fichaActivo('${a.id}')"><td>${esc(a.categoria)} · ${esc(a.marca)} ${esc(a.modelo)}</td><td class="mono">${esc(a.serie)}</td><td>${tagEstado(a.estado)}</td><td>${t?esc(nomC(t)):'—'}</td></tr>`;}).join('')}</table>`:''}</div>`:''}`;
   openM();
 }
+function vincFeaForm(cid){
+  const c=D.contratos.find(x=>x.id===cid), its=itemsDe(cid).filter(i=>i.fea_proveedor);
+  const it=its[0], cand=D.fea.filter(f=>!f.compra&&its.some(i=>i.fea_proveedor===f.proveedor)).sort((a,b)=>String(b.inicio||'').localeCompare(String(a.inicio||'')));
+  window._vf=cand;
+  document.getElementById('mbody').innerHTML=`<button onclick="fichaContrato(${cid})">← Volver</button><h1 style="margin-top:12px">Vincular firmas a la OC ${esc(c.numero||'')}</h1>
+  <div class="sub">Marca las firmas que se emitieron con tokens de esta orden. Quedan marcadas las descargadas desde la fecha de la OC.</div>
+  ${its.length>1?`<label class="f">Producto de la orden</label><select id="vfIt">${its.map(i=>`<option value="${i.id}">${esc(itemTxt(i))} · quedan ${i.cantidad-tokensUsados(i.id)}</option>`).join('')}</select>`:`<input type="hidden" id="vfIt" value="${it.id}"><div class="mut">Quedan <b>${it.cantidad-tokensUsados(it.id)}</b> tokens disponibles en esta orden.</div>`}
+  <div style="max-height:380px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin-top:8px">${cand.length?cand.map((f,i)=>`<label class="check"><input type="checkbox" class="vfC" value="${i}" ${c.inicio&&f.inicio&&f.inicio>=c.inicio&&f.proveedor===it.fea_proveedor?'checked':''}> ${esc(feaNombre(f))} <span class="mut sm">· ${esc(f.proveedor)} · ${f.estado} · descarga ${fd(f.inicio)}</span></label>`).join(''):'<div class="empty">No hay firmas sin orden de compra de este proveedor</div>'}</div>
+  <div class="bar" style="margin-top:12px"><button class="p" onclick="guardarVincFea(${cid})">Vincular marcadas</button><span id="vfErr"></span></div>`;
+}
+async function guardarVincFea(cid){
+  const itemId=+vfIt.value||vfIt.value, it=D.contrato_items.find(i=>i.id===itemId), sel=[...document.querySelectorAll('.vfC:checked')].map(x=>window._vf[+x.value]).filter(f=>f.proveedor===it.fea_proveedor);
+  const quedan=it.cantidad-tokensUsados(it.id);
+  if(!sel.length){ vfErr.innerHTML='<span class="tag t-warn">Marca al menos una firma del proveedor '+esc(it.fea_proveedor)+'</span>'; return; }
+  if(sel.length>quedan){ vfErr.innerHTML=`<span class="tag t-bad">Marcaste ${sel.length} y solo quedan ${quedan} tokens</span>`; return; }
+  try{ await S.vincularFea(sel.map(f=>f.id),itemId); toast(sel.length+' firmas vinculadas'); go._keep=true; go(); fichaContrato(cid); }catch(e){ vfErr.innerHTML='<span class="tag t-bad">'+esc(e.message)+'</span>'; }
+}
+
 function vincularForm(id){
   const cand=D.activos.filter(a=>a.propiedad!=='Propio'&&a.contrato!==id&&a.estado!=='Devuelto al proveedor');
   window._vc=cand;
@@ -700,8 +819,10 @@ async function exportarExcel(){
   hoja('Accesorios entregados',D.entregas.map(e=>{const f=F[e.funcionario];return {'Fecha':e.fecha,'Código':e.codigo,'Producto':P[e.codigo]?P[e.codigo].descripcion:'','Cantidad':e.cantidad,'Funcionario':f?nom(f):e.titular_texto,'RUT':f?f.rut:e.rut,'Unidad':f?f.division:e.unidad,'Acta':e.acta||''};}));
   hoja('Stock bodega',D.productos.map(p=>{const s=stock(p.codigo);return {'Código':p.codigo,'Descripción':p.descripcion,'Ingresado':s.ingresado,'Entregado':s.entregado,'Stock':s.stock,'Stock mínimo':p.stock_min,'Precio unitario':p.precio,'Valor stock':s.stock*p.precio};}));
   hoja('Licencias',D.licencias_asig.map(l=>{const p=D.licencias.find(x=>x.id===l.pool),f=F[l.funcionario];return {'Producto':p.producto,'Plan':p.producto==='Claude'?l.tipo:p.plan,'Titular':f?nom(f):(l.titular_texto||''),'Correo':l.correo||(f?f.correo:''),'Unidad':l.unidad||(f?f.division:''),'Desde':l.desde||'','Cuenta compartida':l.compartida?'Sí':'No'};}));
-  hoja('Firma electrónica',D.fea.map(x=>{const f=F[x.funcionario];return {'Titular':f?nom(f):x.titular_texto,'RUT':x.rut,'Proveedor':x.proveedor,'Estado':x.estado,'Inicio':x.inicio||'','Vence':x.vence||'','Días para vencer':x.vence?days(x.vence):'','Observaciones':x.obs||''};}));
-  hoja('Contratos',D.contratos.map(c=>({'Proveedor':c.proveedor,'N° contrato / OC':c.numero||'','Descripción':c.descripcion||'','Inicio':c.inicio||'','Término':c.termino||'','Días para término':c.termino?days(c.termino):'','Valor mensual':c.valor_mensual||'','Equipos vinculados':D.activos.filter(a=>a.contrato===c.id).length,'Soporte incluido':c.soporte||''})));
+  hoja('Firma electrónica',D.fea.map(x=>{const f=F[x.funcionario];return {'Titular':f?nom(f):x.titular_texto,'RUT':x.rut,'Proveedor':x.proveedor,'Orden de compra':ocDe(x),'Estado':x.estado,'Descarga':x.inicio||'','Vence':x.vence||'','Días para vencer':x.vence?days(x.vence):'','Observaciones':x.obs||''};}));
+  hoja('Contratos y compras',D.contratos.map(c=>({'Tipo':c.tipo||'Arriendo','Proveedor':c.proveedor,'N° contrato / OC':c.numero||'','Descripción':c.descripcion||'','Inicio':c.inicio||'','Término':c.termino||'','Días para término':c.termino?days(c.termino):'','Valor mensual':c.valor_mensual||'','Monto total':c.monto||'','Contenido':ctResumen(c),'Soporte incluido':c.soporte||''})));
+  hoja('Cupos y tokens',[...D.licencias.filter(l=>l.producto==='Adobe').map(p=>{const u=D.licencias_asig.filter(l=>l.pool===p.id).length,c=cuposPool(p);return {'Producto':'Adobe '+p.plan,'Comprados vigentes':c,'En uso':u,'Disponibles':c-u};}),...PROV_FEA.map(p=>({p,t:tokensProv(p)})).filter(x=>x.t.comp).map(x=>({'Producto':'Tokens de firma '+x.p,'Comprados vigentes':x.t.comp,'En uso':x.t.us,'Disponibles':x.t.disp}))]);
+  hoja('Detalle de compras',D.contrato_items.map(i=>{const c=D.contratos.find(x=>x.id===i.contrato)||{};return {'Tipo':c.tipo||'','Proveedor':c.proveedor||'','N° contrato / OC':c.numero||'','Fecha':c.inicio||'','Producto':itemTxt(i),'Cantidad':i.cantidad,'Usados':i.fea_proveedor?tokensUsados(i.id):'','Vence':i.fea_proveedor?'2 años desde la descarga':(itemVence(i)||''),'Precio unitario':i.precio_unit||''};}));
   hoja('Auditorías',D.auditorias.map(x=>{const r=x.resumen||audResumen(x);return {'Auditoría':x.nombre,'Sede':x.sede,'Piso':x.piso||'Toda la sede','Estado':x.estado,'Inicio':x.inicio?new Date(x.inicio).toLocaleString('es-CL'):'','Cierre':x.cierre?new Date(x.cierre).toLocaleString('es-CL'):'','Responsable':x.usuario||'','Esperados':r.esperados,'Encontrados':r.encontrados,'En otra ubicación':r.otra,'No registrados':r.noreg,'Faltantes':r.faltantes};}));
   hoja('Bitácora',(D.bitacora||[]).map(b=>({'Fecha':new Date(b.fecha).toLocaleString('es-CL'),'Usuario':b.usuario,'Acción':ACC[b.accion]||b.accion,'Qué':bitQue(b),'Detalle':bitDet(b)})));
   hoja('Egresos pendientes',egresosPend().map(x=>({'Funcionario':nom(x.f),'RUT':x.f.rut,'División':x.f.division,'Activos por devolver':x.act.map(a=>a.a.categoria+' '+a.a.modelo+' ('+(a.a.serie||a.a.imei)+')').join('; '),'Licencias por liberar':x.lic.map(l=>l.prod+' '+l.plan).join(', '),'FEA vigente':x.fe.map(f=>f.proveedor).join(', ')})));
@@ -1014,11 +1135,12 @@ const S = {
     const [funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, compra_items, entregas, observaciones] = await Promise.all(
       ['funcionarios','activos','asignaciones','licencias','licencias_asig','fea','productos','compras','compra_items','entregas','observaciones'].map(t => all(t, t==='entregas'?'id':null)));
     const [contratos, eventos, auditorias, auditoria_items] = await Promise.all([all('contratos','id'), all('eventos_activo','id'), all('auditorias','id').catch(() => []), all('auditoria_items','id').catch(() => [])]);
+    const contrato_items = await all('contrato_items','id').catch(() => []);
     const bitacora = [];
     productos.forEach(p => { p.ingresado = compra_items.filter(i => i.codigo === p.codigo).reduce((s,i) => s + i.cantidad, 0); p.precio = +p.precio; });
     compras.sort((a,b) => (b.fecha||'').localeCompare(a.fecha||''));
     compras.forEach(c => c.items = compra_items.filter(i => i.compra === c.id));
-    return { funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, entregas, observaciones, contratos, eventos, bitacora, auditorias, auditoria_items };
+    return { funcionarios, activos, asignaciones, licencias, licencias_asig, fea, productos, compras, entregas, observaciones, contratos, eventos, bitacora, auditorias, auditoria_items, contrato_items };
   },
   async reload(){ D = await this.load(); build(); },
   async cargarBitacora(){ const { data, error } = await sb.from('bitacora').select('*').order('fecha', { ascending:false }).limit(1000); D.bitacora = error ? [] : data; D._bitOk = true; },
@@ -1061,6 +1183,17 @@ const S = {
     await this.reload();
   },
   async borrarAuditoria(id){ ok(await sb.from('auditorias').delete().eq('id', id)); D.auditorias = D.auditorias.filter(x => x.id !== id); D.auditoria_items = D.auditoria_items.filter(x => x.auditoria !== id); },
+  async guardarItems(cid, items){
+    const prev = D.contrato_items.filter(i => i.contrato === cid), campos = i => ({ pool: i.pool, fea_proveedor: i.fea_proveedor, cantidad: i.cantidad, vence: i.vence, precio_unit: i.precio_unit });
+    for(const i of items.filter(i => i.id)) ok(await sb.from('contrato_items').update(campos(i)).eq('id', i.id));
+    const nuevos = items.filter(i => !i.id).map(i => ({ contrato: cid, ...campos(i) }));
+    if(nuevos.length) ok(await sb.from('contrato_items').insert(nuevos));
+    const borrar = prev.filter(p => !items.some(i => i.id === p.id)).map(p => p.id);
+    if(borrar.length) ok(await sb.from('contrato_items').delete().in('id', borrar));
+    await this.reload();
+  },
+  async editarFea(id, patch){ ok(await sb.from('fea').update(patch).eq('id', id)); await this.reload(); },
+  async vincularFea(ids, item){ for(const id of ids) ok(await sb.from('fea').update({ compra: item }).eq('id', id)); await this.reload(); },
   async cambiarEstado(aid, r){
     if(r.funcionario) ok(await sb.from('asignaciones').update({ vigente:false, hasta:r.fecha }).eq('activo', aid).eq('vigente', true));
     ok(await sb.from('activos').update({ estado: r.estado }).eq('id', aid));
